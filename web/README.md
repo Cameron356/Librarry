@@ -47,6 +47,64 @@ npm run preview    # http://127.0.0.1:4173 → serves web/dist, proxies /api to 
 
 Other scripts: `npm run typecheck` (`tsc --noEmit`).
 
+## End-to-end tests (Playwright)
+
+`web/e2e/` is a headless-Chromium Playwright suite that drives the real SPA served
+by the Go binary (embedded `web/dist`) against a throwaway temp home — no network
+access, no real indexers or libgen calls.
+
+```bash
+cd web
+npm install
+npx playwright install chromium   # once; needs system Chrome deps (see below)
+npm run e2e                       # headless, list reporter
+npm run e2e:headed                # watch it in a visible browser
+```
+
+Prerequisites:
+
+- The Go binary at `../librarry` (or set `LIBRARRY_BIN=/path/to/librarry`). If
+  you changed `web/src`, rebuild both: `npm run build` then
+  `go build -o librarry ./cmd/librarry` from the repo root — the binary embeds
+  `web/dist`, so tests exercise the built UI, not `npm run dev`.
+- Playwright's Chromium browser (`npm run e2e:install`). If it fails to launch
+  because system libraries are missing, run
+  `npx playwright install --with-deps chromium` (needs root) or install the
+  reported `.so` packages.
+- Tests use ports from the ephemeral range; override with `LIBRARRY_E2E_PORT=...`
+  if you need a fixed one.
+
+How it works:
+
+- `playwright.config.ts` picks a free port, sets `baseURL`
+  (`http://127.0.0.1:<port>`), and wires `webServer` to `node e2e/server.mjs`.
+  Because Playwright re-evaluates the config in each test worker, the helper
+  publishes the chosen port in `e2e/.runtime.json` (gitignored) so the runner
+  and workers agree on it.
+- `e2e/server.mjs` creates a temp dir (`os.tmpdir()/librarry-e2e-*`), writes a
+  throwaway admin password file, starts
+  `librarry --home <tmp>/home serve --listen 127.0.0.1:<port> --admin-password-file <file> --no-scheduler`
+  with `LIBRARRY_API_KEY` set to a test bootstrap key, polls
+  `GET /api/v1/system/health` until healthy, and on `SIGTERM` stops the child
+  and deletes the temp dir. `LIBRARRY_*`/`BOOK_ACQUIRE_*` env vars from your
+  shell are scrubbed so the instance is self-contained.
+- `e2e/credentials.json` holds the test-only login (`admin`), password and
+  bootstrap API key shared by the helper and the tests. They are throwaway
+  values for the temp instance — never real secrets.
+
+Coverage:
+
+| File | What it proves |
+|---|---|
+| `e2e/auth.spec.ts` | Login page renders + health line; bad password shows the API error; good password signs in and lands on the dashboard; API-key tab rejects a bad key and accepts the bootstrap key (`apikey:bootstrap`, admin, `API key auth`); sign out returns to login. |
+| `e2e/dashboard.spec.ts` | Dashboard cards (Health, Server, Database, Auth, Health checks, Commands), the 9 count tiles with numeric values, health status badge, and Refresh. |
+| `e2e/navigation.spec.ts` | Series list empty state and Search page render with no console errors or page errors; Queue/History/Wanted/Calendar/Loans/Holds/Notifications pages all mount. |
+| `e2e/settings.spec.ts` | Settings → Indexers creates a torznab indexer through the modal (`name`, `kind`, `url`, `api_key`, `categories`, `priority`), sees it in the table with the API key masked, verifies it via `GET /api/v1/indexer`, and confirms it survives a reload. |
+
+Search is asserted offline: the tests only check the page renders its empty
+prompt/state and do not trigger a real indexer query. Failures write traces and
+screenshots to `web/test-results/` (gitignored).
+
 ## Signing in
 
 `#/login` is shown when `GET /api/v1/auth/me` fails:
