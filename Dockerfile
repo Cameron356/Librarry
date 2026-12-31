@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
     -o /out/librarry ./cmd/librarry
 
 FROM alpine:3.22 AS runtime
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata openssh-client \
  && addgroup -g 10001 -S librarry \
  && adduser -u 10001 -S -G librarry -h /config -s /sbin/nologin librarry \
  && mkdir -p /config /books /downloads \
