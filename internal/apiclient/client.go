@@ -35,7 +35,7 @@ const (
 	// APIPrefix is the API mount point under the base URL.
 	APIPrefix = "/api/v1"
 
-	userAgent        = "librarry-apiclient/" + "0.2.0"
+	userAgent        = "librarry-apiclient/" + "0.1.0"
 	maxResponseBytes = 32 << 20
 	defaultTimeout   = 120 * time.Second
 )

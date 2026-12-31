@@ -5,8 +5,10 @@ SQLite database, REST API, scheduler, Readarr-compatible API shim for Prowlarr
 app sync, and a Torznab provider endpoint so other tools can use Librarry as a
 book indexer.
 
-Plan: `/home/manicca/book-acquire-maturing-plan.md` (also in Joplin: notebook
-"Librarry"). Python reference (frozen v0.1): `/home/manicca/book-acquire`.
+Design notes and per-phase implementation specs live in `docs/` (`PHASE*.md`,
+`agent-surfaces.md`, `MCP.md`, `openapi.yaml`). The CLI is a drop-in replacement
+for the earlier Python `book-acquire` v0.1 tool (same subcommands, flags, config
+keys/env overrides, JSON shapes and exit codes).
 
 Status: v0.1 CLI ported to Go with behaviour parity, plus the service (phases
 1–6: store/migrations, API/daemon, indexers/search/grab/download clients,

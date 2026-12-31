@@ -21,7 +21,7 @@ import (
 	"github.com/Cameron356/librarry/internal/watch"
 )
 
-const Version = "0.2.0"
+const Version = "0.1.0"
 
 var (
 	configFlag string

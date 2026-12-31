@@ -20,7 +20,7 @@ import (
 	"github.com/Cameron356/librarry/internal/store"
 )
 
-const Version = "0.2.0"
+const Version = "0.1.0"
 
 // Check is one health check result.
 type Check struct {

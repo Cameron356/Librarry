@@ -165,7 +165,7 @@ func TestHealthPublicAndAuthRequired(t *testing.T) {
 	if _, hasChecks := m["checks"]; hasChecks {
 		t.Fatal("public health must not include checks")
 	}
-	if m["version"] != "0.2.0" {
+	if m["version"] != "0.1.0" {
 		t.Fatalf("version=%v", m["version"])
 	}
 	// Authenticated health includes checks.
