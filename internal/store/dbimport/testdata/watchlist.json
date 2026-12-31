@@ -1,0 +1,16 @@
+[
+ {
+  "series": "Levon Cade",
+  "author": "Chuck Dixon",
+  "match": ["cade", "levon"],
+  "last_num": 12,
+  "query": ""
+ },
+ {
+  "series": "Jack Reacher",
+  "author": "Lee Child",
+  "match": ["jack", "reacher"],
+  "last_num": 30,
+  "query": ""
+ }
+]

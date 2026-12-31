@@ -1,0 +1,37 @@
+[
+ {
+  "title": "Run",
+  "author_last": "dixon",
+  "title_tokens": ["run"],
+  "dst": "Chuck Dixon/Levon Cade",
+  "filename": "Levon Cade 03 - Run - Chuck Dixon"
+ },
+ {
+  "title": "Last Stand",
+  "author_last": "dixon",
+  "title_tokens": ["last", "stand"],
+  "dst": "Chuck Dixon/Levon Cade",
+  "filename": "Levon Cade 101 - Last Stand - Chuck Dixon"
+ },
+ {
+  "title": "The Mystery at Devil's Paw",
+  "author_last": "dixon",
+  "title_tokens": ["at", "devil", "mystery", "paw", "s"],
+  "dst": "Franklin W. Dixon/The Hardy Boys",
+  "filename": "The Hardy Boys 38 - The Mystery at Devil's Paw - Franklin W. Dixon"
+ },
+ {
+  "title": "Some Book",
+  "author_last": "author",
+  "title_tokens": ["some"],
+  "dst": "Some Author/Standalone Series",
+  "filename": "Standalone Series 02 - Some Book - Some Author"
+ },
+ {
+  "title": "Weird Title",
+  "author_last": "x",
+  "title_tokens": ["title", "weird"],
+  "dst": "Author X/Odd Series",
+  "filename": "weird filename"
+ }
+]

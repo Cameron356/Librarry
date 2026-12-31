@@ -1,0 +1,61 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/Cameron356/librarry/internal/config"
+)
+
+var seedSettings = []struct{ key, value string }{
+	{"scheduler.enabled", "true"},
+	{"scheduler.tick_seconds", "15"},
+	{"scheduler.RefreshSeries.interval_seconds", "86400"},
+	{"scheduler.SearchMissing.interval_seconds", "604800"},
+	{"scheduler.RSSSync.interval_seconds", "1209600"},
+	{"scheduler.ImportScan.interval_seconds", "120"},
+	{"scheduler.Backup.interval_seconds", "86400"},
+	{"scheduler.HealthCheck.interval_seconds", "3600"},
+	{"search.grab_after_search", "true"},
+	{"import.preferred_format", `"epub"`},
+	{"import.min_pages", "1"},
+	{"backup.keep", "7"},
+	{"health.probe_cache_seconds", "300"},
+	{"ui.title", `"Librarry"`},
+}
+
+// Seed inserts default settings and the built-in libgen indexer when absent.
+// Existing rows are never overwritten.
+func Seed(ctx context.Context, d *DB, cfg *config.Settings) error {
+	now := Now()
+	for _, s := range seedSettings {
+		if _, err := d.DB.ExecContext(ctx,
+			`INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)
+			 ON CONFLICT(key) DO NOTHING`, s.key, s.value, now); err != nil {
+			return err
+		}
+	}
+	var n int
+	if err := d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM indexers`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		base := "https://libgen.gl"
+		fallback := "https://libgen.bz"
+		if cfg != nil {
+			if cfg.LibgenBase != "" {
+				base = cfg.LibgenBase
+			}
+			if cfg.LibgenFallback != "" {
+				fallback = cfg.LibgenFallback
+			}
+		}
+		extra, _ := json.Marshal(map[string]string{"base_url": base, "fallback_url": fallback})
+		if _, err := d.DB.ExecContext(ctx,
+			`INSERT INTO indexers(name, kind, priority, enabled, extra, created_at, updated_at)
+			 VALUES('libgen','libgen',10,1,?,?,?)`, string(extra), now, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}

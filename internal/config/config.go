@@ -80,6 +80,7 @@ type Settings struct {
 	ZlibADB         string
 	ZlibSerial      string
 	ZlibCDPModule   string
+	DatabasePath    string
 	ConfigPath      *string
 }
 
@@ -339,6 +340,7 @@ func Load(configPath, homeArg, queueArg *string) (*Settings, error) {
 	}
 	ssh := section(data, "ssh")
 	kv := section(data, "kavita")
+	dbCfg := section(data, "database")
 	zl := section(data, "zlib_phone")
 	backendCfg := section(data, "backend")
 
@@ -433,6 +435,7 @@ func Load(configPath, homeArg, queueArg *string) (*Settings, error) {
 		ZlibADB:         pick("BOOK_ACQUIRE_ADB", zl["adb_path"], "adb"),
 		ZlibSerial:      pick("BOOK_ACQUIRE_PHONE_SERIAL", zl["serial"], ""),
 		ZlibCDPModule:   pick("BOOK_ACQUIRE_CDP_MODULE", zl["cdp_module"], "phone_cdp"),
+		DatabasePath:    resolve(pick("BOOK_ACQUIRE_DB", dbCfg["path"], ""), filepath.Join(h, "librarry.db")),
 	}
 	if resolvedCfg != "" {
 		cp := resolvedCfg
@@ -477,5 +480,6 @@ func GetSettings() *Settings {
 		LibraryID:      "1",
 		ZlibADB:        "adb",
 		ZlibCDPModule:  "phone_cdp",
+		DatabasePath:   filepath.Join(h, "librarry.db"),
 	}
 }

@@ -1,0 +1,37 @@
+{
+ "Levon Cade|Run": {
+  "status": "downloaded",
+  "stage": "verified",
+  "failed_stage": "",
+  "source": "libgen-direct",
+  "file": "/work/levon/run.epub",
+  "ext": "epub",
+  "size": 1234,
+  "pages": 200,
+  "mediaerrors": 1,
+  "local_path": "",
+  "library_path": "",
+  "reason": "",
+  "pick": {"md5": "abc123", "title": "Run", "ext": "epub"},
+  "queries": ["Run Chuck Dixon", "Run"],
+  "candidates": [
+   {"md5": "abc123", "title": "Run", "ext": "epub"},
+   {"md5": "def456", "title": "Run", "ext": "epub"},
+   {"md5": "ghi789", "title": "Run", "ext": "epub"}
+  ],
+  "metadata_enrichment": {"provider": "openlibrary"},
+  "kavita_series_id": 55,
+  "kavita_volume_id": 100,
+  "updated": "2026-12-31 10:00:00"
+ },
+ "Jack Reacher|Killing Floor": {
+  "status": "failed",
+  "stage": "downloaded",
+  "failed_stage": "fetch",
+  "source": "libgen-direct",
+  "file": "",
+  "ext": "",
+  "reason": "no candidate",
+  "updated": "2026-12-31 10:05:00"
+ }
+}

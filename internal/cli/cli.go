@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/Cameron356/librarry/internal/queue"
 	"github.com/Cameron356/librarry/internal/report"
 	"github.com/Cameron356/librarry/internal/runner"
+	"github.com/Cameron356/librarry/internal/store"
 	"github.com/Cameron356/librarry/internal/watch"
 )
 
@@ -324,6 +326,7 @@ func buildRoot() *cobra.Command {
 	// status
 	var statusQueue string
 	var statusJSON bool
+	var statusSource string
 	statusCmd := &cobra.Command{
 		Use:   "status",
 		Short: "show queue/state status",
@@ -332,15 +335,39 @@ func buildRoot() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			useDB, serr := resolveReportSource(s, statusSource)
+			if serr != nil {
+				fmt.Fprintln(os.Stderr, serr.Error())
+				exitCode = 2
+				return nil
+			}
+			format := "table"
+			if statusJSON {
+				format = "json"
+			}
+			if useDB {
+				ctx := context.Background()
+				d, derr := store.Open(ctx, s.DatabasePath)
+				if derr != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: %v\n", derr)
+					exitCode = 1
+					return nil
+				}
+				defer d.Close()
+				text, _, rerr := report.ReportStatusDB(ctx, d, format)
+				if rerr != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: %v\n", rerr)
+					exitCode = 1
+					return nil
+				}
+				fmt.Println(text)
+				return nil
+			}
 			q, err := queue.LoadQueue(s.Queue)
 			if err != nil {
 				return err
 			}
 			state := queue.LoadState(s.State)
-			format := "table"
-			if statusJSON {
-				format = "json"
-			}
 			text, _ := report.ReportStatus(q, state, format)
 			fmt.Println(text)
 			return nil
@@ -348,12 +375,14 @@ func buildRoot() *cobra.Command {
 	}
 	statusCmd.Flags().StringVar(&statusQueue, "queue", "", "queue JSON path")
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "emit JSON")
+	statusCmd.Flags().StringVar(&statusSource, "source", "auto", "data source: auto, db or json")
 	root.AddCommand(statusCmd)
 
 	// report
 	var reportQueue string
 	var reportMissing bool
 	var reportFormat string
+	var reportSource string
 	reportCmd := &cobra.Command{
 		Use:   "report",
 		Short: "report missing titles or full status",
@@ -361,6 +390,44 @@ func buildRoot() *cobra.Command {
 			s, err := loadSettings(cmd)
 			if err != nil {
 				return err
+			}
+			useDB, serr := resolveReportSource(s, reportSource)
+			if serr != nil {
+				fmt.Fprintln(os.Stderr, serr.Error())
+				exitCode = 2
+				return nil
+			}
+			format := "table"
+			if reportFormat == "json" {
+				format = "json"
+			}
+			if useDB {
+				ctx := context.Background()
+				d, derr := store.Open(ctx, s.DatabasePath)
+				if derr != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: %v\n", derr)
+					exitCode = 1
+					return nil
+				}
+				defer d.Close()
+				if reportMissing {
+					text, _, rerr := report.ReportMissingDB(ctx, d, reportFormat)
+					if rerr != nil {
+						fmt.Fprintf(os.Stderr, "ERROR: %v\n", rerr)
+						exitCode = 1
+						return nil
+					}
+					fmt.Println(text)
+					return nil
+				}
+				text, _, rerr := report.ReportStatusDB(ctx, d, format)
+				if rerr != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: %v\n", rerr)
+					exitCode = 1
+					return nil
+				}
+				fmt.Println(text)
+				return nil
 			}
 			q, err := queue.LoadQueue(s.Queue)
 			if err != nil {
@@ -372,10 +439,6 @@ func buildRoot() *cobra.Command {
 				fmt.Println(text)
 				return nil
 			}
-			format := "table"
-			if reportFormat == "json" {
-				format = "json"
-			}
 			text, _ := report.ReportStatus(q, state, format)
 			fmt.Println(text)
 			return nil
@@ -384,6 +447,7 @@ func buildRoot() *cobra.Command {
 	reportCmd.Flags().BoolVar(&reportMissing, "missing", false, "report missing/failed/pending titles")
 	reportCmd.Flags().StringVar(&reportQueue, "queue", "", "queue JSON path")
 	reportCmd.Flags().StringVar(&reportFormat, "format", "both", "output format: table, json or both")
+	reportCmd.Flags().StringVar(&reportSource, "source", "auto", "data source: auto, db or json")
 	root.AddCommand(reportCmd)
 
 	// verify
@@ -652,6 +716,8 @@ func buildRoot() *cobra.Command {
 	wsCmd.Flags().BoolVar(&wsJSON, "json", false, "emit JSON")
 	watchCmd.AddCommand(wsCmd)
 	root.AddCommand(watchCmd)
+
+	addDBCommands(root)
 
 	return root
 }
