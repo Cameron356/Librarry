@@ -121,7 +121,12 @@ func PythonQuote(s string) string {
 }
 
 func Search(op *http.Client, query string, timeout int) ([]map[string]any, error) {
-	rawurl := BaseURL() + "/index.php?req=" + PythonQuote(query)
+	return SearchWithBase(op, BaseURL(), query, timeout)
+}
+
+// SearchWithBase queries an explicit libgen base URL (used by jobs/indexers).
+func SearchWithBase(op *http.Client, base, query string, timeout int) ([]map[string]any, error) {
+	rawurl := strings.TrimRight(base, "/") + "/index.php?req=" + PythonQuote(query)
 	data, _, err := httpGet(op, rawurl, timeout, "", nil)
 	if err != nil {
 		return nil, err

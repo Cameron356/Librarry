@@ -322,6 +322,10 @@ func lastField(s string) string {
 }
 
 func searchRows(op *http.Client, entry map[string]any) []map[string]any {
+	return searchRowsAt(op, entry, libgen.BaseURL())
+}
+
+func searchRowsAt(op *http.Client, entry map[string]any, baseURL string) []map[string]any {
 	series := getStr(entry, "series")
 	author := getStr(entry, "author")
 	surname := strings.ToLower(lastField(config.NormalizeAuthor(author)))
@@ -341,7 +345,7 @@ func searchRows(op *http.Client, entry map[string]any) []map[string]any {
 	seen := map[string]bool{}
 	rows := []map[string]any{}
 	for _, q := range queries {
-		found, err := libgen.Search(op, q, 40)
+		found, err := libgen.SearchWithBase(op, baseURL, q, 40)
 		if err != nil {
 			continue
 		}
@@ -355,6 +359,33 @@ func searchRows(op *http.Client, entry map[string]any) []map[string]any {
 		}
 	}
 	return rows
+}
+
+// SearchRowsAt is the exported search helper used by the jobs package.
+func SearchRowsAt(op *http.Client, entry map[string]any, baseURL string) []map[string]any {
+	return searchRowsAt(op, entry, baseURL)
+}
+
+// FilterCandidates exposes the ported watch candidate filters.
+func FilterCandidates(rows []map[string]any, entry map[string]any, owned []map[string]bool) []map[string]any {
+	return candidates(rows, entry, owned)
+}
+
+// DistinctVolumes exposes the ported distinct-volume collapsing.
+func DistinctVolumes(cands []map[string]any) []map[string]any {
+	return distinctVolumes(cands)
+}
+
+// OwnedTokens returns the token set for a title (helper for DB-backed owned sets).
+func OwnedTokens(title string) map[string]bool { return queue.Tokens(title) }
+
+// IntersectsTokens reports whether a title's tokens hit the match set.
+func IntersectsTokens(title string, match []string) bool {
+	set := map[string]bool{}
+	for _, m := range match {
+		set[m] = true
+	}
+	return intersects(queue.Tokens(title), set)
 }
 
 func subsetOf(a, b map[string]bool) bool {

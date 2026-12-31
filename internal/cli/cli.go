@@ -21,7 +21,7 @@ import (
 	"github.com/Cameron356/librarry/internal/watch"
 )
 
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 var (
 	configFlag string
@@ -718,6 +718,7 @@ func buildRoot() *cobra.Command {
 	root.AddCommand(watchCmd)
 
 	addDBCommands(root)
+	addPhase2Commands(root)
 
 	return root
 }

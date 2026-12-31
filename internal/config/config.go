@@ -49,6 +49,33 @@ enabled = false          # live phone/z-lib is opt-in only
 adb_path = "adb"         # command name or full path
 serial = ""
 cdp_module = "phone_cdp" # optional plugin importable on PYTHONPATH
+
+[database]
+# default <home>/librarry.db; env BOOK_ACQUIRE_DB overrides
+path = ""
+
+[api]
+listen = "127.0.0.1:8787"
+public_url = ""
+base_path = ""
+# bootstrap admin key (env LIBRARRY_API_KEY preferred)
+api_key = ""
+read_timeout = "30s"
+write_timeout = "120s"
+shutdown_grace = "20s"
+request_log = true
+
+[auth]
+mode = "local"
+cookie_name = "librarry_session"
+cookie_secure = false
+session_ttl = "720h"
+admin_username = "admin"
+admin_password_file = ""
+
+[scheduler]
+enabled = true
+tick = "15s"
 `
 
 // Settings mirrors book_acquire.config.Settings.
@@ -82,6 +109,105 @@ type Settings struct {
 	ZlibCDPModule   string
 	DatabasePath    string
 	ConfigPath      *string
+
+	API       APIConfig
+	Auth      AuthConfig
+	Scheduler SchedulerConfig
+}
+
+// APIConfig is the [api] block.
+type APIConfig struct {
+	Listen        string
+	PublicURL     string
+	BasePath      string
+	APIKey        string
+	ReadTimeout   time.Duration
+	WriteTimeout  time.Duration
+	ShutdownGrace time.Duration
+	RequestLog    bool
+}
+
+// OIDCConfig is the [auth.oidc] block (parsed and exposed; not active in phase 2).
+type OIDCConfig struct {
+	Enabled       bool
+	IssuerURL     string
+	ClientID      string
+	ClientSecret  string
+	Scopes        []string
+	AllowedEmails []string
+	AllowedGroups []string
+	AdminGroups   []string
+	UsernameClaim string
+}
+
+// AuthConfig is the [auth] block.
+type AuthConfig struct {
+	Mode              string
+	CookieName        string
+	CookieSecure      bool
+	SessionTTL        time.Duration
+	AdminUsername     string
+	AdminPasswordFile string
+	OIDC              OIDCConfig
+}
+
+// SchedulerConfig is the [scheduler] block.
+type SchedulerConfig struct {
+	Enabled bool
+	Tick    time.Duration
+}
+
+func parseDuration(v any, def time.Duration) time.Duration {
+	if v == nil {
+		return def
+	}
+	s := strings.TrimSpace(strVal(v))
+	if s == "" {
+		return def
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		return d
+	}
+	if n, err := time.ParseDuration(s + "s"); err == nil {
+		return n
+	}
+	return def
+}
+
+func parseBoolAny(v any, def bool) bool {
+	if v == nil {
+		return def
+	}
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		if s == "1" || s == "true" || s == "yes" || s == "on" {
+			return true
+		}
+		if s == "0" || s == "false" || s == "no" || s == "off" {
+			return false
+		}
+	case int64:
+		return t != 0
+	case float64:
+		return t != 0
+	}
+	return def
+}
+
+func parseStringList(v any) []string {
+	out := []string{}
+	switch t := v.(type) {
+	case []any:
+		for _, x := range t {
+			out = append(out, strVal(x))
+		}
+	case []string:
+		out = append(out, t...)
+	}
+	return out
 }
 
 func DefaultHome() string {
@@ -215,7 +341,7 @@ func PrettyJSON(obj any, indent int) string {
 // Ensure creates home/work/logs directories.
 func (s *Settings) Ensure() error {
 	for _, p := range []string{s.Home, s.Work, s.Logs} {
-		if err := os.MkdirAll(p, 0o755); err != nil {
+		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
 	}
@@ -437,6 +563,57 @@ func Load(configPath, homeArg, queueArg *string) (*Settings, error) {
 		ZlibCDPModule:   pick("BOOK_ACQUIRE_CDP_MODULE", zl["cdp_module"], "phone_cdp"),
 		DatabasePath:    resolve(pick("BOOK_ACQUIRE_DB", dbCfg["path"], ""), filepath.Join(h, "librarry.db")),
 	}
+
+	// [api]
+	apiCfg := section(data, "api")
+	s.API = APIConfig{
+		Listen:        pick("BOOK_ACQUIRE_API_LISTEN", apiCfg["listen"], "127.0.0.1:8787"),
+		PublicURL:     strVal(apiCfg["public_url"]),
+		BasePath:      strVal(apiCfg["base_path"]),
+		APIKey:        pick("LIBRARRY_API_KEY", apiCfg["api_key"], ""),
+		ReadTimeout:   parseDuration(apiCfg["read_timeout"], 30*time.Second),
+		WriteTimeout:  parseDuration(apiCfg["write_timeout"], 120*time.Second),
+		ShutdownGrace: parseDuration(apiCfg["shutdown_grace"], 20*time.Second),
+		RequestLog:    parseBoolAny(apiCfg["request_log"], true),
+	}
+	// [auth]
+	authCfg := section(data, "auth")
+	oidcCfg := section(authCfg, "oidc")
+	scopes := parseStringList(oidcCfg["scopes"])
+	if len(scopes) == 0 {
+		scopes = []string{"openid", "profile", "email"}
+	}
+	s.Auth = AuthConfig{
+		Mode:              strings.ToLower(pick("LIBRARRY_AUTH_MODE", authCfg["mode"], "local")),
+		CookieName:        pick("", authCfg["cookie_name"], "librarry_session"),
+		CookieSecure:      parseBoolAny(authCfg["cookie_secure"], false),
+		SessionTTL:        parseDuration(authCfg["session_ttl"], 720*time.Hour),
+		AdminUsername:     pick("", authCfg["admin_username"], "admin"),
+		AdminPasswordFile: strVal(authCfg["admin_password_file"]),
+		OIDC: OIDCConfig{
+			Enabled:       parseBoolAny(oidcCfg["enabled"], false),
+			IssuerURL:     strVal(oidcCfg["issuer_url"]),
+			ClientID:      strVal(oidcCfg["client_id"]),
+			ClientSecret:  strVal(oidcCfg["client_secret"]),
+			Scopes:        scopes,
+			AllowedEmails: parseStringList(oidcCfg["allowed_emails"]),
+			AllowedGroups: parseStringList(oidcCfg["allowed_groups"]),
+			AdminGroups:   parseStringList(oidcCfg["admin_groups"]),
+			UsernameClaim: pick("", oidcCfg["username_claim"], "preferred_username"),
+		},
+	}
+	if s.Auth.Mode == "" {
+		s.Auth.Mode = "local"
+	}
+	// [scheduler]
+	schedCfg := section(data, "scheduler")
+	s.Scheduler = SchedulerConfig{
+		Enabled: parseBoolAny(schedCfg["enabled"], true),
+		Tick:    parseDuration(schedCfg["tick"], 15*time.Second),
+	}
+	if s.Scheduler.Tick <= 0 {
+		s.Scheduler.Tick = 15 * time.Second
+	}
 	if resolvedCfg != "" {
 		cp := resolvedCfg
 		s.ConfigPath = &cp
@@ -481,5 +658,23 @@ func GetSettings() *Settings {
 		ZlibADB:        "adb",
 		ZlibCDPModule:  "phone_cdp",
 		DatabasePath:   filepath.Join(h, "librarry.db"),
+		API: APIConfig{
+			Listen:        "127.0.0.1:8787",
+			ReadTimeout:   30 * time.Second,
+			WriteTimeout:  120 * time.Second,
+			ShutdownGrace: 20 * time.Second,
+			RequestLog:    true,
+		},
+		Auth: AuthConfig{
+			Mode:          "local",
+			CookieName:    "librarry_session",
+			SessionTTL:    720 * time.Hour,
+			AdminUsername: "admin",
+			OIDC: OIDCConfig{
+				Scopes:        []string{"openid", "profile", "email"},
+				UsernameClaim: "preferred_username",
+			},
+		},
+		Scheduler: SchedulerConfig{Enabled: true, Tick: 15 * time.Second},
 	}
 }
