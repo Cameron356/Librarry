@@ -179,13 +179,20 @@ func DefaultModel(hermesHomeDir string) (*string, *string) {
 func BuildWatchPrompt(cfgPath, repoDir string) string {
 	cfg := cfgPath
 	repo := repoDir
+	bin := "./book-acquire"
+	if repoDir != "" {
+		cand := filepath.Join(repoDir, "librarry")
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			bin = cand
+		}
+	}
 	return "You are the biweekly book-acquire series watch.\n" +
 		"Config: " + cfg + "\n" +
 		"Repo:   " + repo + "\n" +
-		"Run every command from " + repo + " as: ./book-acquire --config " + cfg + " <cmd>\n\n" +
-		"1. Run `./book-acquire --config " + cfg + " watch list` to see the watched " +
+		"Run every command from " + repo + " as: " + bin + " --config " + cfg + " <cmd>\n\n" +
+		"1. Run `" + bin + " --config " + cfg + " watch list` to see the watched " +
 		"series (series, author, last_num, match tokens).\n" +
-		"2. Run `./book-acquire --config " + cfg + " watch scan --json` — that is a " +
+		"2. Run `" + bin + " --config " + cfg + " watch scan --json` — that is a " +
 		"keyword search of the ebook source (libgen) and is NOISY: bundles, omnibuses, " +
 		"novellas, spin-offs, other editions and books we already own can appear. " +
 		"Treat every result as a lead only.\n" +
@@ -195,11 +202,11 @@ func BuildWatchPrompt(cfgPath, repoDir string) string {
 		"Compare the number against the watchlist's last_num. Drop novellas, boxed " +
 		"sets and samplers unless the owner has asked for them.\n" +
 		"4. For each CONFIRMED new volume, queue it and run the pipeline:\n" +
-		"     ./book-acquire --config " + cfg + " add --series \"<series>\" --num <next> " +
+		"     " + bin + " --config " + cfg + " add --series \"<series>\" --num <next> " +
 		"--title \"<clean title>\" --author \"<author>\"\n" +
-		"     ./book-acquire --config " + cfg + " watch add --series \"<series>\" " +
+		"     " + bin + " --config " + cfg + " watch add --series \"<series>\" " +
 		"--author \"<author>\" --last-num <next>\n" +
-		"     ./book-acquire --config " + cfg + " run --no-zlib\n" +
+		"     " + bin + " --config " + cfg + " run --no-zlib\n" +
 		"   Never queue a title you did not confirm. If the run reports missing or " +
 		"failed, leave the item in the queue for a later retry and note it.\n" +
 		"5. Reply with a short report (under 150 words): new volumes found (series, " +
