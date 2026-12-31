@@ -1,0 +1,71 @@
+# Librarry example configuration for Docker (container paths).
+# Mount as /config/librarry.toml and set BOOK_ACQUIRE_CONFIG=/config/librarry.toml,
+# or copy and adjust paths for a bare-metal install.
+# CLI: `librarry --config /config/librarry.toml serve`
+
+[general]
+# Home holds librarry.db, secret.key, backups/, work/, logs/ (also BOOK_ACQUIRE_HOME).
+home = "/config"
+# local = download -> verify -> save under library_dir
+# ssh   = additionally run the remote watcher/sweep + Kavita verify
+backend = "local"
+library_dir = "/books"
+
+[libgen]
+base_url = "https://libgen.gl"
+fallback_url = "https://libgen.bz"
+
+[database]
+# default <home>/librarry.db; env BOOK_ACQUIRE_DB overrides
+path = "/config/librarry.db"
+
+[api]
+# Inside Docker listen on all interfaces; publish only to LAN/reverse proxy.
+listen = "0.0.0.0:8787"
+# Public URL used in links/notifications, e.g. "https://librarry.example.lan"
+public_url = ""
+# Optional path prefix, e.g. "/librarry" (UI + /api/v1 + /torznab/api + /readarr).
+base_path = ""
+# Bootstrap admin API key. Prefer env LIBRARRY_API_KEY in Docker.
+api_key = ""
+read_timeout = "30s"
+write_timeout = "120s"
+shutdown_grace = "20s"
+request_log = true
+
+[auth]
+mode = "local"
+cookie_name = "librarry_session"
+cookie_secure = false
+session_ttl = "720h"
+admin_username = "admin"
+# Optional file with the first-run admin password; otherwise env
+# LIBRARRY_ADMIN_PASSWORD or a generated password printed once in the logs.
+admin_password_file = ""
+
+[scheduler]
+enabled = true
+tick = "15s"
+
+[hardcover]
+# Optional token (GraphQL metadata): put the token in a file or
+# HARDCOVER_TOKEN env; leave blank to disable.
+api_url = "https://api.hardcover.app/v1/graphql"
+token_path = "/config/hardcover.token"
+
+# [ssh] # only for backend = "ssh" (fTower watcher/sweep/Kavita contract)
+# host = "ftower"
+# inbox = "/srv/books/inbox"
+# ingest = "/srv/books/ingest"
+# library = "/srv/books/library"
+# series_map = "/srv/books/series-map.json"
+# downloads = ""
+# kavita_db = "/srv/kavita/kavita.db"
+# kavita_url = "http://kavita:5000"
+# kavita_api_key = ""
+# library_id = 1
+
+# [zlib_phone]
+# enabled = false
+# adb_path = "adb"
+# serial = ""

@@ -135,6 +135,17 @@ func (s *Server) Handler() http.Handler {
 	if s.Cfg != nil {
 		base = strings.TrimRight(s.Cfg.API.BasePath, "/")
 	}
+	// Phase 7: Readarr API shim (Prowlarr app sync) and Torznab provider.
+	readarr := s.readarrHandler()
+	torznab := http.HandlerFunc(s.handleTorznab)
+	root.Get("/torznab/api", torznab)
+	root.Get("/torznab/api/", torznab)
+	root.Mount("/readarr/api/v1", readarr)
+	if base != "" {
+		root.Get(base+"/torznab/api", torznab)
+		root.Get(base+"/torznab/api/", torznab)
+		root.Mount(base+"/readarr/api/v1", readarr)
+	}
 	web := s.webHandler(base)
 	if base != "" {
 		root.Mount(base+"/api/v1", api)
@@ -206,13 +217,20 @@ func (s *Server) mountAPI(r chi.Router) {
 		r.Post("/search/interactive", s.handleInteractiveSearch)
 		r.Post("/search/grab", s.adminWrapped(s.handleSearchGrab))
 
-		// Indexers
-		r.Get("/indexer", s.adminWrapped(s.handleListIndexers))
-		r.Post("/indexer", s.adminWrapped(s.handleCreateIndexer))
-		r.Post("/indexer/test", s.adminWrapped(s.handleTestIndexerUnsaved))
+		// Readarr shim collections (Prowlarr app-sync fields; arrays).
+		r.Get("/rootfolder", s.readarrRootFolders)
+		r.Get("/qualityprofile", s.readarrQualityProfiles)
+		r.Get("/languageprofile", s.readarrLanguageProfiles)
+		r.Get("/metadataprofile", s.readarrMetadataProfiles)
+
+		// Indexers (dual-shaped for Prowlarr/Readarr requests; see readarr.go)
+		r.Get("/indexer", s.adminWrapped(s.handleListIndexersDual))
+		r.Post("/indexer", s.adminWrapped(s.handleCreateIndexerDual))
+		r.Post("/indexer/test", s.adminWrapped(s.handleTestIndexerDual))
 		r.Post("/indexer/import/prowlarr", s.adminWrapped(s.handleImportProwlarr))
-		r.Get("/indexer/{id}", s.adminWrapped(s.handleGetIndexer))
-		r.Put("/indexer/{id}", s.adminWrapped(s.handlePutIndexer))
+		r.Get("/indexer/schema", s.adminWrapped(s.handleReadarrIndexerSchema))
+		r.Get("/indexer/{id}", s.adminWrapped(s.handleGetIndexerDual))
+		r.Put("/indexer/{id}", s.adminWrapped(s.handlePutIndexerDual))
 		r.Patch("/indexer/{id}", s.adminWrapped(s.handlePatchIndexer))
 		r.Delete("/indexer/{id}", s.adminWrapped(s.handleDeleteIndexer))
 		r.Post("/indexer/{id}/test", s.adminWrapped(s.handleTestIndexerSaved))

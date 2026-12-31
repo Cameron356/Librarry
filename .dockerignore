@@ -1,0 +1,12 @@
+.git
+.gitignore
+docker-compose.yml
+.dockerignore
+librarry
+*.db
+*.db-wal
+*.db-shm
+web/node_modules
+config
+books
+downloads

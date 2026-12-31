@@ -1,0 +1,59 @@
+# Librarry docker-compose example.
+#
+#   docker compose up -d --build
+#   curl http://127.0.0.1:8787/api/v1/system/health
+#
+# Volumes:
+#   /config     database (librarry.db), secret.key, backups/, optional librarry.toml
+#   /books      library directory in the local backend (BOOK_ACQUIRE_LIBRARY_DIR)
+#   /downloads  optional SABnzbd/qBittorrent landing directory
+#
+# The image runs as non-root uid:gid 10001:10001. For the host bind mounts below
+# either create them writable by that uid (`mkdir -p books downloads && sudo
+# chown -R 10001:10001 books downloads`) or override `user:` with your PUID:PGID
+# after chowning the directories to match.
+#
+# Environment variables (see README.md "Configuration reference"):
+#   BOOK_ACQUIRE_HOME=/config                    state/db/backups directory
+#   BOOK_ACQUIRE_API_LISTEN=0.0.0.0:8787         API + UI + Torznab listen address
+#   BOOK_ACQUIRE_BACKEND=local                   local | ssh
+#   BOOK_ACQUIRE_LIBRARY_DIR=/books              library path (local backend)
+#   LIBRARRY_API_KEY=<long random string>        bootstrap admin API key
+#   BOOK_ACQUIRE_CONFIG=/config/librarry.toml    optional config file (see config.example.toml)
+#
+# To use a TOML config file instead of env vars: copy config.example.toml to
+# ./config/librarry.toml, uncomment the BOOK_ACQUIRE_CONFIG line below, and
+# restart.
+
+services:
+  librarry:
+    build: .
+    image: librarry:latest
+    container_name: librarry
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      BOOK_ACQUIRE_HOME: /config
+      BOOK_ACQUIRE_API_LISTEN: 0.0.0.0:8787
+      BOOK_ACQUIRE_BACKEND: local
+      BOOK_ACQUIRE_LIBRARY_DIR: /books
+      BOOK_ACQUIRE_LIBGEN_BASE: https://libgen.gl
+      BOOK_ACQUIRE_LIBGEN_FALLBACK: https://libgen.bz
+      # Bootstrap admin API key — set a long random value in a real deployment.
+      # LIBRARRY_API_KEY: change-me-to-a-long-random-key
+      # BOOK_ACQUIRE_CONFIG: /config/librarry.toml
+      TZ: UTC
+    volumes:
+      - librarry-config:/config
+      - ./books:/books
+      - ./downloads:/downloads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8787/api/v1/system/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  librarry-config:

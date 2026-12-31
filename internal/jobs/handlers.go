@@ -742,25 +742,33 @@ func fileExistsLocal(p string) bool {
 
 // ---- Backup ----
 
-func handleBackup(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+// RunBackup writes a consistent database copy plus the secret.key file into
+// <home>/backups and prunes to backup.keep newest pairs. It is shared by the
+// Backup job handler and the `librarry backup` CLI command.
+func RunBackup(ctx context.Context, db *store.DB, cfg *config.Settings, now time.Time, logf func(string, ...any)) (map[string]any, error) {
+	log := func(format string, args ...any) {
+		if logf != nil {
+			logf(format, args...)
+		}
+	}
 	home := "."
-	if d.Cfg != nil && d.Cfg.Home != "" {
-		home = d.Cfg.Home
+	if cfg != nil && cfg.Home != "" {
+		home = cfg.Home
 	}
 	backupDir := filepath.Join(home, "backups")
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return nil, err
 	}
-	stamp := d.now().UTC().Format("20060102-150405")
+	stamp := now.UTC().Format("20060102-150405")
 	dbFile := filepath.Join(backupDir, "librarry-"+stamp+".db")
 	// VACUUM INTO needs a literal path (no bound parameters on all builds).
 	quoted := "'" + strings.ReplaceAll(dbFile, "'", "''") + "'"
-	if _, err := d.DB.ExecContext(ctx, "VACUUM INTO "+quoted); err != nil {
-		l.Logf("VACUUM INTO failed (%v); falling back to file copy", err)
-		if _, cerr := d.DB.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); cerr != nil {
-			l.Logf("checkpoint failed: %v", cerr)
+	if _, err := db.ExecContext(ctx, "VACUUM INTO "+quoted); err != nil {
+		log("VACUUM INTO failed (%v); falling back to file copy", err)
+		if _, cerr := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); cerr != nil {
+			log("checkpoint failed: %v", cerr)
 		}
-		if cpErr := copyFileSame(d.DB.Path, dbFile); cpErr != nil {
+		if cpErr := copyFileSame(db.Path, dbFile); cpErr != nil {
 			return nil, fmt.Errorf("backup failed: %w", cpErr)
 		}
 	}
@@ -786,10 +794,10 @@ func handleBackup(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, e
 			kf.Close()
 		}
 	} else {
-		l.Logf("secret.key not found at %s (skipped)", keySrc)
+		log("secret.key not found at %s (skipped)", keySrc)
 	}
 	// Prune to backup.keep newest pairs.
-	keep := settingRawInt(ctx, d.DB, "backup.keep", 7)
+	keep := settingRawInt(ctx, db, "backup.keep", 7)
 	if keep <= 0 {
 		keep = 7
 	}
@@ -799,12 +807,16 @@ func handleBackup(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, e
 	if st != nil {
 		size = st.Size()
 	}
-	l.Logf("backup written: %s (%d bytes), kept=%d", dbFile, size, kept)
+	log("backup written: %s (%d bytes), kept=%d", dbFile, size, kept)
 	return map[string]any{
 		"path":       dbFile,
 		"size_bytes": size,
 		"kept":       kept,
 	}, nil
+}
+
+func handleBackup(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+	return RunBackup(ctx, d.DB, d.Cfg, d.now(), l.Logf)
 }
 
 func pruneBackups(dir string, keep int) int {
