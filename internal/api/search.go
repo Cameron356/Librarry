@@ -365,6 +365,12 @@ func (s *Server) handleInteractiveSearch(w http.ResponseWriter, r *http.Request)
 		"query":   query,
 		"results": grouped,
 	}
+	searchErrors := res.Errors
+	if searchErrors == nil {
+		searchErrors = []search.SearchError{}
+	}
+	resp["errors"] = searchErrors
+	resp["elapsed_ms"] = res.ElapsedMS
 	// Lending chain results (no borrow): interactive search shows holdings.
 	lendingItems := []lending.Holding{}
 	lendingErrs := []string{}

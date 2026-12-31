@@ -208,7 +208,15 @@ export function statusTone(status: string): BadgeTone {
     case 'running':
     case 'new':
     case 'owned':
+    case 'borrowed':
       return 'accent';
+    case 'ready':
+      return 'ok';
+    case 'waiting':
+    case 'returned':
+      return 'muted';
+    case 'expired':
+      return 'error';
     default:
       return 'muted';
   }

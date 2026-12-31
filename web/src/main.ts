@@ -13,6 +13,8 @@ import { wantedView } from './views/wanted';
 import { calendarView } from './views/calendar';
 import { notificationsView } from './views/notifications';
 import { settingsView } from './views/settings';
+import { loansView } from './views/loans';
+import { holdsView } from './views/holds';
 
 const routes: RouteDef[] = [
   { pattern: '/', handler: () => dashboardView() },
@@ -25,6 +27,8 @@ const routes: RouteDef[] = [
   { pattern: '/wanted', handler: (ctx) => wantedView(ctx) },
   { pattern: '/wanted/:tab', handler: (ctx) => wantedView(ctx) },
   { pattern: '/calendar', handler: (ctx) => calendarView(ctx) },
+  { pattern: '/loans', handler: () => loansView() },
+  { pattern: '/holds', handler: () => holdsView() },
   { pattern: '/notifications', handler: (ctx) => notificationsView(ctx) },
   { pattern: '/settings', handler: (ctx) => settingsView(ctx) },
   { pattern: '/settings/:tab', handler: (ctx) => settingsView(ctx) },
@@ -38,6 +42,8 @@ const NAV: { href: string; path: string; label: string; adminOnly?: boolean }[] 
   { href: '#/history', path: '/history', label: 'History' },
   { href: '#/wanted', path: '/wanted', label: 'Wanted' },
   { href: '#/calendar', path: '/calendar', label: 'Calendar' },
+  { href: '#/loans', path: '/loans', label: 'Loans' },
+  { href: '#/holds', path: '/holds', label: 'Holds' },
   { href: '#/notifications', path: '/notifications', label: 'Notifications' },
   { href: '#/settings', path: '/settings', label: 'Settings', adminOnly: true },
 ];

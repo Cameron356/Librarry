@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/Cameron356/librarry/internal/lending"
 	_ "github.com/Cameron356/librarry/internal/lending/install"
 	"github.com/Cameron356/librarry/internal/store"
+	webui "github.com/Cameron356/librarry/web"
 )
 
 type ctxKey int
@@ -47,6 +49,9 @@ type Server struct {
 	HTTPClient *http.Client
 	// Lending overrides POST /credential/{id}/test behaviour (tests).
 	Lending lending.Tester
+	// WebFS overrides the embedded web/dist filesystem (tests). Defaults to
+	// the embedded build; an empty FS degrades to API-only mode.
+	WebFS fs.FS
 }
 
 // Deps are the constructor arguments.
@@ -82,6 +87,7 @@ func NewServer(d Deps) *Server {
 		Commit:    d.Commit,
 		BuildDate: d.BuildDate,
 		Limiter:   auth.NewLimiter(5, 5*time.Minute),
+		WebFS:     webui.FS(),
 	}
 	s.Auth = &auth.Authenticator{DB: d.DB, Cfg: d.Cfg}
 	if d.Cfg != nil && d.Cfg.ConfigPath != nil {
@@ -129,16 +135,22 @@ func (s *Server) Handler() http.Handler {
 	if s.Cfg != nil {
 		base = strings.TrimRight(s.Cfg.API.BasePath, "/")
 	}
+	web := s.webHandler(base)
 	if base != "" {
 		root.Mount(base+"/api/v1", api)
-		root.Get(strings.TrimRight(base, "/"), func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"service": "librarry", "version": s.Version})
-		})
+		redirectToBase := func(w http.ResponseWriter, r *http.Request) {
+			target := base + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+		}
+		root.Get(base, redirectToBase)
+		root.Get("/", redirectToBase)
+		root.Handle(base+"/*", web)
 	} else {
 		root.Mount("/api/v1", api)
-		root.Get("/", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"service": "librarry", "version": s.Version})
-		})
+		root.Handle("/*", web)
 	}
 	return root
 }

@@ -297,6 +297,7 @@ function renderInteractive(res: InteractiveSearchResponse, onGrab: (h: SearchHit
       'div',
       { class: 'result-summary' },
       h('span', { class: 'muted' }, `Query: "${res.query ?? ''}" · ${total} result${total === 1 ? '' : 's'} across ${groups.length} source${groups.length === 1 ? '' : 's'}`),
+      res.elapsed_ms ? h('span', { class: 'muted' }, ` · ${res.elapsed_ms} ms`) : null,
     ),
   );
   for (const e of errors) {

@@ -73,6 +73,8 @@ monitored toggles, admin-only commands) are hidden or disabled. Settings nav is 
 | `#/history` | History with event-type filter, detail modal, delete (admin) |
 | `#/wanted` | Missing + Cutoff unmet tabs, series filter, monitored-series filter, links to book/search |
 | `#/calendar` | Wanted/missing volumes of monitored series (API currently reports these by `added_at`; no release date yet) |
+| `#/loans` | Lending loans: quota today (`GET /loans/quota`), state/source filters, pagination, detail modal, Return (with force fallback) / Renew / Delete (admin) |
+| `#/holds` | Lending holds: state/source filters, detail modal, Place hold modal (`POST /holds`), Borrow (`POST /holds/{id}/borrow`) and Cancel (`DELETE /holds/{id}`) (admin) |
 | `#/notifications` | Notification webhook settings (masked URL, event toggles) + notification event log |
 | `#/settings/:tab` | `indexers` (CRUD, test unsaved/saved, caps, Prowlarr import), `downloadclients` (CRUD, test), `credentials` (schema-driven from `GET /sources`, masked secret fields, test, edit/clear secret), `notifications` (webhook form), `general` (account, read-only `/config`, editable `/system/settings`) |
 
@@ -99,38 +101,47 @@ monitored toggles, admin-only commands) are hidden or disabled. Settings nav is 
   `POST /downloadclient/{id}/test`
 - Credentials/sources: `GET /credential`, `POST /credential`, `PUT /credential/{id}`,
   `DELETE /credential/{id}`, `POST /credential/{id}/test`, `GET /sources`
+- Loans/holds: `GET /loans`, `GET /loans/{id}`, `GET /loans/quota`,
+  `POST /loans/{id}/return`, `POST /loans/{id}/renew`, `DELETE /loans/{id}`,
+  `GET /holds`, `POST /holds`, `DELETE /holds/{id}`, `POST /holds/{id}/borrow`
 
-## What remains for embedding in the Go binary
+## Embedding (implemented)
 
-1. **Embed `web/dist`.** From a Go package (e.g. `internal/api` or a new `internal/web`), use
-   `//go:embed all:dist` with `embed.FS` and `fs.Sub(distFS, "dist")`. Build the Go binary after
-   `npm run build` so `web/dist` exists; keep `web/dist` checked in or built in CI before `go build`.
-2. **Serve the SPA from the root chi router** (`internal/api/server.go` currently returns a JSON
-   banner on `GET /`):
-   - `GET /assets/*` → embedded `assets/` files, `Cache-Control: public, max-age=31536000, immutable`.
-   - `GET /` and any non-`/api/v1` GET that isn't an existing file → `index.html` with
-     `Cache-Control: no-cache` (hash routes never reach the server, but a fallback keeps deep links /
-     reloads working and returns 404 JSON for unknown `/api/v1` paths unchanged).
-   - If `api.base_path` is set (e.g. `/librarry`), also redirect `GET <base>` → `<base>/` (301).
-     The SPA resolves both assets (`./assets/...`) and the API (`api/v1`) relative to the page URL,
-     so it must be loaded at `<base>/` with the trailing slash.
-3. **Do not** serve the SPA for `/api/*`; keep the API error envelope for unknown API routes.
-4. Optional: cache-busting is already handled by Vite content hashes; the HTML must not be cached hard.
-5. No server-side routing or headers are otherwise required (no CSP needs beyond the inline SVG
-   favicon data URI in `index.html`).
+`web/dist` is embedded into the Go binary by `web/embed.go` (`package webui`,
+`//go:embed all:dist`) and served by `internal/api` (`internal/api/webui.go`):
+
+- `GET /` → `index.html`, `Cache-Control: no-cache`.
+- `GET /assets/*` → embedded hashed files, `Cache-Control: public, max-age=31536000, immutable`.
+- Any other non-`/api/v1` GET → `index.html` fallback (no-cache); missing
+  `/assets/*` → 404 JSON; non-GET → JSON 405.
+- `/api/v1/*` stays mounted first and is never shadowed; unknown API routes
+  keep the JSON error envelope.
+- `api.base_path` (e.g. `/librarry`) 301-redirects `GET /librarry` (and `/`)
+  to `/librarry/`; the SPA resolves assets and `api/v1` relative to the page,
+  so it works under the prefix.
+- If the embedded `web/dist` is absent or has no `index.html`, the server logs
+  a warning and degrades to API-only: `/` returns the JSON `{service, version}`
+  banner and other non-API paths return 404 JSON. (The `//go:embed` directive
+  still requires at least one file in `web/dist` at compile time.)
+
+Build order: `cd web && npm run build` (outputs `web/dist`) then
+`go build -o librarry ./cmd/librarry`. `web/dist` is committed so the binary is
+self-contained; tests in `internal/api/webui_test.go` cover serving, caching,
+SPA fallback, API non-shadowing, base_path redirects and graceful degradation.
 
 ## API gaps / notes observed while building this UI
 
-- **Loans/holds (phase 3b):** `internal/api/loans.go` + `lending_credentials.go` were being added
-  concurrently while this prototype was built (`GET /loans`, `GET /loans/quota`, `GET/POST/DELETE
-  /loans/{id}…`, `GET/POST/DELETE /holds…` have since appeared in `server.go`). This prototype does
-  not include a Lending page yet — it is a small follow-up view over those endpoints. `GET /sources`
-  still reports `libby_card`, `hoopla_card`, `ia_account`, `zlib_account` as `implemented:false`
-  ("adapter available from phase 3b"); the credential form is schema-driven and will pick up the
-  phase-3b field changes (e.g. secret `username`) without code changes.
-- **Interactive search response** (`POST /search/interactive`) returns only
-  `{query, results, book_id?}` — the `errors[]`, `elapsed_ms` and `lending` fields from the phase 3–4
-  spec are absent. The UI tolerates their absence; per-indexer errors are not shown today.
+- **Loans/holds (phase 3b):** the Lending UI now covers `GET /loans`,
+  `GET /loans/quota`, `GET /loans/{id}`, `POST /loans/{id}/return|renew`,
+  `DELETE /loans/{id}`, `GET/POST /holds`, `DELETE /holds/{id}` and
+  `POST /holds/{id}/borrow`. Mutating actions are admin-only (read views are
+  available to the `user` role). `POST /loans/{id}/download` and
+  `GET /lending/libraries` are not surfaced yet. There is no `GET /holds/{id}`,
+  so the hold detail modal reads the list and finds the row.
+- **Interactive search response** (`POST /search/interactive`) now includes
+  `errors[]` and `elapsed_ms` (additive) alongside `book_id?`, `results` and
+  `lending`; the UI shows per-indexer errors and elapsed time. `GET /search`
+  is unchanged.
 - **Calendar** (`GET /calendar`) has no release/expected dates — items are wanted/missing books with
   `added_at` and `kind:"new"`. A real calendar needs release-date fields; the UI currently presents
   them as a dated list.

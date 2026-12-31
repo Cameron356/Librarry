@@ -229,6 +229,67 @@ export interface InteractiveSearchResponse {
   results: Record<string, SearchHit[]>;
   lending?: { items: unknown[]; errors?: unknown[] };
   errors?: { indexer?: string; indexer_id?: number; message: string }[];
+  elapsed_ms?: number;
+}
+
+export interface Loan {
+  id: number;
+  source: string;
+  credential_id: number | null;
+  credential_label: string;
+  book_id: number | null;
+  library_key: string;
+  card_id: string;
+  title_id: string;
+  external_id: string;
+  title: string;
+  author: string;
+  series: string;
+  format: string;
+  format_requested: string;
+  state: string;
+  borrowed_at: string;
+  expires_at: string | null;
+  returned_at: string | null;
+  imported_at: string | null;
+  auto_return: boolean;
+  renewed_count: number;
+  hold_id: string;
+  last_error: string;
+  data: Record<string, unknown>;
+}
+
+export interface Hold {
+  id: number;
+  source: string;
+  credential_id: number | null;
+  credential_label: string;
+  book_id: number | null;
+  library_key: string;
+  card_id: string;
+  title_id: string;
+  hold_id: string;
+  title: string;
+  author: string;
+  format: string;
+  state: string;
+  position: number | null;
+  wait_days: number | null;
+  placed_at: string;
+  ready_at: string | null;
+  borrowed_at: string | null;
+  cancelled_at: string | null;
+  last_synced_at: string | null;
+  data: Record<string, unknown>;
+}
+
+export interface QuotaRow {
+  credential_id: number | null;
+  source: string;
+  day: string;
+  used: number;
+  limit: number;
+  remaining: number;
 }
 
 export interface Indexer {
