@@ -126,8 +126,14 @@ func addServeCommand(root *cobra.Command) {
 				fmt.Printf("admin password: %s (shown once)\n", boot.Generated)
 			}
 
-			mgr := jobs.NewManager(jobs.Deps{
+			var mgr *jobs.Manager
+			mgr = jobs.NewManager(jobs.Deps{
 				DB: db, Cfg: cfg, Box: box, Log: logger, Version: health.Version,
+				EnqueueQueueSync: func(cctx context.Context) {
+					if mgr != nil {
+						_, _, _ = mgr.Enqueue(cctx, store.JobInput{Name: "QueueSync", TriggerSrc: "scheduler"})
+					}
+				},
 			})
 			mgr.Start(ctx)
 

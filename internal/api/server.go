@@ -173,8 +173,10 @@ func (s *Server) mountAPI(r chi.Router) {
 
 		// Queue / history / wanted
 		r.Get("/queue", s.handleListQueue)
+		r.Post("/queue/sync", s.handlePostQueueSync)
 		r.Get("/queue/{id}", s.handleGetQueue)
 		r.Delete("/queue/{id}", s.adminWrapped(s.handleDeleteQueue))
+		r.Post("/queue/{id}/retry", s.adminWrapped(s.handleRetryQueue))
 		r.Get("/history", s.handleListHistory)
 		r.Get("/history/{id}", s.handleGetHistory)
 		r.Delete("/history/{id}", s.adminWrapped(s.handleDeleteHistory))
@@ -184,6 +186,7 @@ func (s *Server) mountAPI(r chi.Router) {
 		// Search
 		r.Get("/search", s.handleSearch)
 		r.Post("/search/interactive", s.handleInteractiveSearch)
+		r.Post("/search/grab", s.adminWrapped(s.handleSearchGrab))
 
 		// Indexers
 		r.Get("/indexer", s.adminWrapped(s.handleListIndexers))

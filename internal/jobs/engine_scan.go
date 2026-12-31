@@ -3,13 +3,14 @@ package jobs
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Cameron356/librarry/internal/config"
+	"github.com/Cameron356/librarry/internal/grab"
 	"github.com/Cameron356/librarry/internal/indexers"
 	"github.com/Cameron356/librarry/internal/search"
 	"github.com/Cameron356/librarry/internal/store"
@@ -158,10 +159,6 @@ func candidateSummaries(hits []search.Hit, limit int) []map[string]any {
 func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger, series []store.Series, opts engineScanOptions) (*engineScanStats, error) {
 	stats := &engineScanStats{IndexersUsed: []string{}}
 	eng := search.NewEngine(d.DB, d.Cfg)
-	workdirRoot := ""
-	if d.Cfg != nil {
-		workdirRoot = filepath.Join(d.Cfg.Work, "jobs")
-	}
 	indexerSet := map[string]bool{}
 	windowDays := 60
 	if d.DB != nil {
@@ -331,10 +328,6 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 				}
 				book = nb
 			}
-			item := map[string]any{
-				"series": s.Name, "num": num, "title": title,
-				"author": s.Author, "query": opts.Query,
-			}
 			pickJSON, _ := json.Marshal(releasePickSnapshot(hit))
 			candsJSON, _ := json.Marshal(summaries)
 			if len(summaries) == 0 {
@@ -410,26 +403,56 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 			}
 
 			if opts.Grab {
-				if rel.Kind == "libgen" || rel.Kind == "zlib_phone" {
-					wd := filepath.Join(workdirRoot, "job"+strconv.FormatInt(j.ID, 10))
-					ok, gerr := grabQueueItem(ctx, j, d, l, qi, item, wd, workdirRoot != "")
-					if gerr != nil {
-						l.Logf("grab %s failed: %v", title, gerr)
+				origin := "job:SearchMissing"
+				if opts.NewOnly {
+					origin = "job:RSSSync"
+				}
+				var seriesIDPtr *int64
+				if s.ID > 0 {
+					sid := s.ID
+					seriesIDPtr = &sid
+				}
+				bookID := book.ID
+				gi, dedup, gerr := grabEnv(d, l).Grab(ctx, grab.GrabRequest{
+					IndexerID: rel.IndexerID,
+					GUID:      rel.GUID,
+					Title:     title,
+					Author:    s.Author,
+					Format:    rel.Format,
+					Protocol:  rel.Protocol,
+					InfoHash:  rel.InfoHash,
+					MagnetURL: rel.MagnetURL,
+					Series:    s.Name,
+					Num:       num,
+					Query:     opts.Query,
+					SizeBytes: rel.SizeBytes,
+					SeriesID:  seriesIDPtr,
+					BookID:    &bookID,
+					Origin:    origin,
+				})
+				if gerr != nil {
+					if errors.Is(gerr, grab.ErrBlocklisted) {
+						stats.Blocklisted++
+						l.Logf("grab %s skipped: blocklisted", title)
+					} else {
 						stats.Errors++
+						l.Logf("grab %s failed: %v", title, gerr)
 					}
-					if ok {
-						stats.Imported++
-						stats.Grabbed++
-						if opts.NewOnly && s.ID > 0 {
-							n := int64(nextNum + ci)
-							s.LastNum = &n
-							if uerr := d.DB.UpdateSeries(ctx, &s); uerr != nil {
-								l.Logf("bump last_num failed: %v", uerr)
-							}
-						}
+					continue
+				}
+				if dedup {
+					continue
+				}
+				stats.Grabbed++
+				if gi != nil && gi.Status == "completed" {
+					stats.Imported++
+				}
+				if opts.NewOnly && s.ID > 0 {
+					n := int64(nextNum + ci)
+					s.LastNum = &n
+					if uerr := d.DB.UpdateSeries(ctx, &s); uerr != nil {
+						l.Logf("bump last_num failed: %v", uerr)
 					}
-				} else {
-					l.Logf("grab for %s indexer kind %s deferred (phase 4 client routing)", title, rel.Kind)
 				}
 			}
 		}

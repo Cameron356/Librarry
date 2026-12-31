@@ -20,6 +20,7 @@ var JobDefs = []JobDef{
 	{"HealthCheck", 5 * time.Second, time.Hour},
 	{"RefreshSeries", 60 * time.Second, 24 * time.Hour},
 	{"ImportScan", 120 * time.Second, 2 * time.Minute},
+	{"QueueSync", 30 * time.Second, 30 * time.Second},
 	{"Backup", 15 * time.Minute, 24 * time.Hour},
 	{"RSSSync", time.Hour, 14 * 24 * time.Hour},
 	{"SearchMissing", 2 * time.Hour, 7 * 24 * time.Hour},

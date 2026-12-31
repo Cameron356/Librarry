@@ -135,36 +135,6 @@ func (s *Server) handleGetQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.queueItemJSON(r, q, true))
 }
 
-func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
-	id, ok := parsePathID(r, "id")
-	if !ok {
-		writeError(w, r, http.StatusBadRequest, "bad_request", "invalid queue id", nil)
-		return
-	}
-	q, err := s.DB.GetQueueItem(r.Context(), id)
-	if err != nil {
-		if isNotExist(err) {
-			writeError(w, r, http.StatusNotFound, "not_found", "queue item not found", nil)
-			return
-		}
-		s.internalError(w, r, err)
-		return
-	}
-	q.Status = "cancelled"
-	if err := s.DB.UpdateQueueItem(r.Context(), q); err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if r.URL.Query().Get("blocklist") == "true" && q.CandidateMD5 != "" {
-		if err := s.DB.BlocklistAdd(r.Context(), q.BookID, q.SeriesID, q.Title, q.CandidateMD5,
-			q.Source, "manual", "manual blocklist"); err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-	}
-	writeNoContent(w)
-}
-
 // ---- history ----
 
 var validHistoryTypes = map[string]bool{

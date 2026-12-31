@@ -325,6 +325,89 @@ func waitForLibraryFile(item map[string]any, log func(string), timeout, poll int
 	}
 }
 
+// IngestOnInbox registers an already-present remote inbox file: watcher ->
+// patch -> series-map -> sweep -> library wait. No scp upload.
+func IngestOnInbox(item map[string]any, state map[string]any, log func(string)) (map[string]any, error) {
+	if log == nil {
+		log = func(string) {}
+	}
+	lib, err := LibraryFileExists(item)
+	if err != nil {
+		return nil, err
+	}
+	if truthy(lib["exists"]) {
+		log(fmt.Sprintf("  library file already present: %s", getStr(lib, "path")))
+		return map[string]any{
+			"stage":           "ingested",
+			"library_path":    lib["path"],
+			"size_in_library": lib["size"],
+			"library_size":    lib["size"],
+		}, nil
+	}
+	before, err := ingestBeforeList()
+	if err != nil {
+		return nil, err
+	}
+	w, err := runWatcher()
+	if err != nil {
+		return nil, err
+	}
+	if !truthy(w["ok"]) {
+		return nil, fmt.Errorf("watcher failed: rc=%v %s", w["rc"], trunc(getStr(w, "stderr"), 150))
+	}
+	match, err := waitForIngestFile(item, before, log, 180, 5)
+	if err != nil {
+		return nil, err
+	}
+	if match == nil {
+		return nil, fmt.Errorf("watcher did not produce an epub in books-ingest")
+	}
+	meta, _ := match["meta"].(map[string]any)
+	metaTitle := getStr(meta, "title")
+	metaCreator := getStr(meta, "creator")
+	log(fmt.Sprintf("  books-ingest file: %s (meta '%s' / '%s')", getStr(match, "path"), metaTitle, metaCreator))
+	ext := getStr(state, "ext")
+	matchPath := strings.ToLower(getStr(match, "path"))
+	converted := ext != "" && ext != "epub" && strings.HasSuffix(matchPath, ".epub")
+	if converted {
+		log("  non-epub source converted to epub by watcher (CONV path)")
+	}
+	mapres, err := seriesmap.EnsureEntry(item)
+	if err != nil {
+		return nil, err
+	}
+	backupStr := ""
+	if b := getStr(mapres, "backup"); b != "" {
+		backupStr = fmt.Sprintf(", backup %s", b)
+	}
+	log(fmt.Sprintf("  series-map %s (%v entries%s)", getStr(mapres, "action"), mapres["count"], backupStr))
+	sw, err := runSweep()
+	if err != nil {
+		return nil, err
+	}
+	if !truthy(sw["ok"]) {
+		return nil, fmt.Errorf("sweep failed: rc=%v %s", sw["rc"], trunc(getStr(sw, "stderr"), 150))
+	}
+	lib, err = waitForLibraryFile(item, log, 60, 3)
+	if err != nil {
+		return nil, err
+	}
+	if lib == nil {
+		return nil, fmt.Errorf("library destination not found after sweep: %s", seriesmap.ExpectedLibraryRelpath(item, "epub"))
+	}
+	out := map[string]any{
+		"stage":        "ingested",
+		"library_path": lib["path"],
+		"library_size": lib["size"],
+		"map_backup":   mapres["backup"],
+		"map_action":   mapres["action"],
+	}
+	if converted {
+		out["watcher_converted"] = true
+	}
+	return out, nil
+}
+
 // IngestItem runs upload -> watcher -> patch -> map -> sweep for one item.
 func IngestItem(item map[string]any, localFile string, state map[string]any, log func(string)) (map[string]any, error) {
 	if log == nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Cameron356/librarry/internal/config"
 	"github.com/Cameron356/librarry/internal/crypto"
+	"github.com/Cameron356/librarry/internal/grab"
 	"github.com/Cameron356/librarry/internal/store"
 )
 
@@ -25,6 +26,11 @@ type Deps struct {
 	// Remote overrides the ssh ingest/Kavita pipeline for tests; nil uses the
 	// real internal/ingest + internal/kavita implementation.
 	Remote RemotePipeline
+	// GrabEnv overrides grab/QueueSync seams (tests); DB/Cfg/Box/Remote/Now
+	// are filled from Deps when unset.
+	GrabEnv *grab.Env
+	// EnqueueQueueSync enqueues a deduped QueueSync job after a grab.
+	EnqueueQueueSync func(ctx context.Context)
 	// Now overrides time.Now for tests.
 	Now func() time.Time
 }
@@ -78,14 +84,8 @@ func NewManager(deps Deps) *Manager {
 	m.handlers["ImportScan"] = handleImportScan
 	m.handlers["Backup"] = handleBackup
 	m.handlers["HealthCheck"] = handleHealthCheck
-	m.handlers["QueueSync"] = handleQueueSyncStub
+	m.handlers["QueueSync"] = handleQueueSync
 	return m
-}
-
-// handleQueueSyncStub is the clean phase-3 seam for QueueSync. The real client
-// polling handler arrives in phase 4 with download clients.
-func handleQueueSyncStub(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
-	return nil, errors.New("QueueSync requires download clients (phase 4)")
 }
 
 // Register replaces the handler for a job name (tests).

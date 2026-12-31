@@ -34,6 +34,8 @@ inbox = "/srv/books/inbox"
 ingest = "/srv/books/ingest"
 library = "/srv/books/library"
 series_map = "/srv/books/series-map.json"
+# optional separate downloads dir where SAB/qB place completed files
+downloads = ""
 # shell commands run on the remote host
 watcher_cmd = ""
 sweep_cmd = ""
@@ -95,6 +97,7 @@ type Settings struct {
 	Ingest          string
 	Library         string
 	SeriesMap       string
+	SSHDownloads    string
 	WatcherCmd      string
 	SweepCmd        string
 	WatcherLock     string
@@ -549,6 +552,7 @@ func Load(configPath, homeArg, queueArg *string) (*Settings, error) {
 		Ingest:          pick("BOOK_ACQUIRE_INGEST", ssh["ingest"], ""),
 		Library:         pick("BOOK_ACQUIRE_LIBRARY", ssh["library"], ""),
 		SeriesMap:       pick("BOOK_ACQUIRE_SERIES_MAP", ssh["series_map"], ""),
+		SSHDownloads:    pick("BOOK_ACQUIRE_SSH_DOWNLOADS", ssh["downloads"], ""),
 		WatcherCmd:      pick("BOOK_ACQUIRE_WATCHER_CMD", ssh["watcher_cmd"], ""),
 		SweepCmd:        pick("BOOK_ACQUIRE_SWEEP_CMD", ssh["sweep_cmd"], ""),
 		WatcherLock:     pick("BOOK_ACQUIRE_WATCHER_LOCK", ssh["watcher_lock"], "/tmp/book-acquire-watcher.lock"),
@@ -652,12 +656,11 @@ func GetSettings() *Settings {
 		LibraryDir:     filepath.Join(h, "library"),
 		LibgenBase:     "https://libgen.gl",
 		LibgenFallback: "https://libgen.bz",
-		WatcherLock:    "/tmp/book-acquire-watcher.lock",
-		KavitaURL:      "http://127.0.0.1:5000",
-		LibraryID:      "1",
-		ZlibADB:        "adb",
-		ZlibCDPModule:  "phone_cdp",
-		DatabasePath:   filepath.Join(h, "librarry.db"),
+		WatcherLock:    "/tmp/book-acquire-watcher.lock", KavitaURL: "http://127.0.0.1:5000",
+		LibraryID:     "1",
+		ZlibADB:       "adb",
+		ZlibCDPModule: "phone_cdp",
+		DatabasePath:  filepath.Join(h, "librarry.db"),
 		API: APIConfig{
 			Listen:        "127.0.0.1:8787",
 			ReadTimeout:   30 * time.Second,

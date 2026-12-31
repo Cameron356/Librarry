@@ -351,10 +351,10 @@ func TestSchedulerDueCalculationAndStagger(t *testing.T) {
 	if got := sched.Tick(ctx); len(got) != 0 {
 		t.Fatalf("duplicate scheduler enqueue: %v", got)
 	}
-	// RefreshSeries stagger 60s.
+	// RefreshSeries stagger 60s and QueueSync first-run 30s are both due.
 	now = t0.Add(61 * time.Second)
 	got = sched.Tick(ctx)
-	if len(got) != 1 || got[0] != "RefreshSeries" {
+	if len(got) != 2 || got[0] != "RefreshSeries" || got[1] != "QueueSync" {
 		t.Fatalf("due at t0+61s: %v", got)
 	}
 	// ImportScan stagger 120s.

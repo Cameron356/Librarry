@@ -75,6 +75,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"files":            `SELECT COUNT(*) FROM files`,
 		"queue":            `SELECT COUNT(*) FROM queue`,
 		"history":          `SELECT COUNT(*) FROM history`,
+		"blocklist":        `SELECT COUNT(*) FROM blocklist`,
 		"jobs_queued":      `SELECT COUNT(*) FROM jobs WHERE status = 'queued'`,
 		"jobs_running":     `SELECT COUNT(*) FROM jobs WHERE status = 'running'`,
 	}
@@ -254,7 +255,8 @@ func (s *Server) configResponse() map[string]any {
 		"libgen": map[string]any{"base_url": c.LibgenBase, "fallback_url": c.LibgenFallback},
 		"ssh": map[string]any{
 			"host": c.SSHHost, "inbox": c.Inbox, "ingest": c.Ingest, "library": c.Library,
-			"series_map": c.SeriesMap, "watcher_cmd": c.WatcherCmd, "sweep_cmd": c.SweepCmd,
+			"series_map": c.SeriesMap, "downloads": c.SSHDownloads,
+			"watcher_cmd": c.WatcherCmd, "sweep_cmd": c.SweepCmd,
 			"kavita_db": c.KavitaDB, "kavita_url": c.KavitaURL, "library_id": c.LibraryID,
 			"kavita_api_key": maskOrEmpty(c.KavitaAPIKey),
 		},
@@ -346,7 +348,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// ssh
-	for _, k := range []string{"host", "inbox", "ingest", "library", "series_map", "watcher_cmd", "sweep_cmd", "kavita_db", "kavita_url", "library_id"} {
+	for _, k := range []string{"host", "inbox", "ingest", "library", "series_map", "downloads", "watcher_cmd", "sweep_cmd", "kavita_db", "kavita_url", "library_id"} {
 		if v, ok := getSec("ssh")[k]; ok {
 			set("ssh", k, v)
 		}

@@ -2,18 +2,16 @@ package api
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Cameron356/librarry/internal/crypto"
+	"github.com/Cameron356/librarry/internal/downloadclients"
 	"github.com/Cameron356/librarry/internal/store"
 )
 
@@ -326,13 +324,6 @@ func (s *Server) testDC(ctx context.Context, c *store.DownloadClient) map[string
 	ok := false
 	message := ""
 	details := map[string]any{}
-	scheme := "http"
-	if c.UseSSL {
-		scheme = "https"
-	}
-	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}}
 	switch c.Kind {
 	case "builtin":
 		dir := ""
@@ -355,77 +346,18 @@ func (s *Server) testDC(ctx context.Context, c *store.DownloadClient) map[string
 		_ = os.Remove(probe)
 		ok = true
 		message = dir + " writable"
-	case "sabnzbd":
-		port := int64(8080)
-		if c.Port != nil {
-			port = *c.Port
-		}
-		key := s.decryptSecret(c.APIKeyEnc)
-		u := fmt.Sprintf("%s://%s:%d/api?mode=version&output=json&apikey=%s", scheme, c.Host, port, url.QueryEscape(key))
-		req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
-		resp, err := client.Do(req)
-		if err != nil {
-			message = err.Error()
+	case "sabnzbd", "qbittorrent":
+		client, berr := downloadclients.Build(ctx, c, s.Box)
+		if berr != nil {
+			message = berr.Error()
 			break
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-		resp.Body.Close()
-		details["status"] = resp.StatusCode
-		if resp.StatusCode == 200 {
-			var m map[string]any
-			if json.Unmarshal(body, &m) == nil {
-				if v, exists := m["version"]; exists {
-					ok = true
-					message = fmt.Sprintf("sabnzbd %v", v)
-					details["version"] = v
-					break
-				}
-			}
-			message = "unexpected response"
-		} else {
-			message = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
-	case "qbittorrent":
-		port := int64(8080)
-		if c.Port != nil {
-			port = *c.Port
-		}
-		base := fmt.Sprintf("%s://%s:%d", scheme, c.Host, port) + strings.TrimRight(c.URLBase, "/")
-		form := url.Values{}
-		form.Set("username", c.Username)
-		form.Set("password", s.decryptSecret(c.PasswordEnc))
-		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/api/v2/auth/login", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := client.Do(req)
-		if err != nil {
-			message = err.Error()
-			break
-		}
-		cookies := resp.Cookies()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		resp.Body.Close()
-		details["login_status"] = resp.StatusCode
-		if resp.StatusCode != 200 || !strings.Contains(strings.ToLower(string(body)), "ok") {
-			message = "login failed"
-			break
-		}
-		req2, _ := http.NewRequestWithContext(ctx, "GET", base+"/api/v2/app/version", nil)
-		for _, ck := range cookies {
-			req2.AddCookie(ck)
-		}
-		resp2, err := client.Do(req2)
-		if err != nil {
-			message = err.Error()
-			break
-		}
-		vbody, _ := io.ReadAll(io.LimitReader(resp2.Body, 1024))
-		resp2.Body.Close()
-		details["status"] = resp2.StatusCode
-		if resp2.StatusCode == 200 {
-			ok = true
-			message = "qbittorrent " + strings.TrimSpace(string(vbody))
-		} else {
-			message = fmt.Sprintf("HTTP %d", resp2.StatusCode)
+		res := client.Test(ctx)
+		ok = res.OK
+		message = res.Message
+		details = res.Details
+		if details == nil {
+			details = map[string]any{}
 		}
 	default:
 		message = "unknown kind"

@@ -560,6 +560,7 @@ func FetchItem(item map[string]any, outdir string, log func(string), maxCandidat
 
 	tried := []map[string]any{}
 	reasons := []string{}
+	verifyRejected := []map[string]any{}
 	maxC := maxCandidates
 	if maxC > len(cands) {
 		maxC = len(cands)
@@ -592,6 +593,7 @@ func FetchItem(item map[string]any, outdir string, log func(string), maxCandidat
 			if !vok {
 				log(fmt.Sprintf("  reject %s: %s", truncStr(md5, 8), vreason))
 				reasons = append(reasons, fmt.Sprintf("%s: %s", truncStr(md5, 8), vreason))
+				verifyRejected = append(verifyRejected, map[string]any{"md5": md5, "reason": vreason})
 				os.Remove(tmp)
 				continue
 			}
@@ -615,6 +617,7 @@ func FetchItem(item map[string]any, outdir string, log func(string), maxCandidat
 			if !vok {
 				log(fmt.Sprintf("  reject %s: %s", truncStr(md5, 8), vreason))
 				reasons = append(reasons, fmt.Sprintf("%s: %s", truncStr(md5, 8), vreason))
+				verifyRejected = append(verifyRejected, map[string]any{"md5": md5, "reason": vreason})
 				os.Remove(tmp)
 				continue
 			}
@@ -652,20 +655,21 @@ func FetchItem(item map[string]any, outdir string, log func(string), maxCandidat
 			sm = sourceMeta
 		}
 		state := joinWith(baseState, map[string]any{
-			"status":        "downloaded",
-			"stage":         "downloaded",
-			"source":        "libgen-direct",
-			"file":          absFinal,
-			"ext":           ext,
-			"size":          size,
-			"md5":           md5,
-			"pick":          pick,
-			"epub_title":    normMeta.Title,
-			"epub_author":   normMeta.Creator,
-			"epub_language": normMeta.Language,
-			"source_meta":   sm,
-			"fallback_ext":  fallbackExt,
-			"tried":         tried,
+			"status":          "downloaded",
+			"stage":           "downloaded",
+			"source":          "libgen-direct",
+			"file":            absFinal,
+			"ext":             ext,
+			"size":            size,
+			"md5":             md5,
+			"pick":            pick,
+			"epub_title":      normMeta.Title,
+			"epub_author":     normMeta.Creator,
+			"epub_language":   normMeta.Language,
+			"source_meta":     sm,
+			"fallback_ext":    fallbackExt,
+			"tried":           tried,
+			"verify_rejected": verifyRejected,
 		})
 		if fallback {
 			state["non_epub_fallback"] = true
@@ -677,9 +681,10 @@ func FetchItem(item map[string]any, outdir string, log func(string), maxCandidat
 		lastReasons = lastReasons[len(lastReasons)-3:]
 	}
 	return joinWith(baseState, map[string]any{
-		"status": "failed",
-		"reason": "all candidate downloads rejected: " + strings.Join(lastReasons, "; "),
-		"tried":  tried,
+		"status":          "failed",
+		"reason":          "all candidate downloads rejected: " + strings.Join(lastReasons, "; "),
+		"tried":           tried,
+		"verify_rejected": verifyRejected,
 	}), nil
 }
 
