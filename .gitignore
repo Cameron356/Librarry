@@ -1,0 +1,4 @@
+/librarry
+*.db
+*.db-wal
+*.db-shm
