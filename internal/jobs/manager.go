@@ -22,6 +22,9 @@ type Deps struct {
 	Box     *crypto.Box
 	Log     *slog.Logger
 	Version string
+	// Remote overrides the ssh ingest/Kavita pipeline for tests; nil uses the
+	// real internal/ingest + internal/kavita implementation.
+	Remote RemotePipeline
 	// Now overrides time.Now for tests.
 	Now func() time.Time
 }

@@ -133,7 +133,33 @@ func needsFetch(item queue.Item, st map[string]any) bool {
 }
 
 func pyRepr(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\\", "\\\\"), "'", "\\'") + "'"
+	// Match Python repr(str): use single quotes unless the string contains a
+	// single quote and no double quote, in which case double quotes are used.
+	quote := byte('\'')
+	if strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"') {
+		quote = '"'
+	}
+	var b strings.Builder
+	b.WriteByte(quote)
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '	':
+			b.WriteString(string([]byte{92, 116}))
+		default:
+			if r == rune(quote) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte(quote)
+	return b.String()
 }
 
 func truncateRunes(s string, n int) string {

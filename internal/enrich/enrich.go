@@ -859,7 +859,9 @@ func copyZipEnrich(srcPath, dstPath, replaceName string, replaceData []byte, ext
 		h := f.FileHeader
 		h.CRC32, h.CompressedSize, h.UncompressedSize = 0, 0, 0
 		h.CompressedSize64, h.UncompressedSize64 = 0, 0
-		h.Flags &^= 0x8
+		// archive/zip re-adds the data-descriptor flag (bit 3, 0x8) on
+		// CreateHeader whenever CRC/sizes are written at Close; clearing Flags
+		// here would be dead code, so the header flags are left as-is.
 		w, err := zw.CreateHeader(&h)
 		if err != nil {
 			out.Close()

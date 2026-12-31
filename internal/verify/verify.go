@@ -443,7 +443,9 @@ func writeZipEntry(zw *zip.Writer, h zip.FileHeader, data []byte) error {
 	hh.UncompressedSize = 0
 	hh.CompressedSize64 = 0
 	hh.UncompressedSize64 = 0
-	hh.Flags &^= 0x8
+	// archive/zip re-adds the data-descriptor flag (bit 3, 0x8) on CreateHeader
+	// whenever the writer defers the CRC/sizes until Close; clearing Flags here
+	// would be dead code, so the header's flags are intentionally left as-is.
 	w, err := zw.CreateHeader(&hh)
 	if err != nil {
 		return err

@@ -14,11 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cameron356/librarry/internal/config"
+	"github.com/Cameron356/librarry/internal/enrich"
 	"github.com/Cameron356/librarry/internal/health"
 	"github.com/Cameron356/librarry/internal/queue"
 	"github.com/Cameron356/librarry/internal/seriesmap"
 	"github.com/Cameron356/librarry/internal/sources/libgen"
 	"github.com/Cameron356/librarry/internal/store"
+	"github.com/Cameron356/librarry/internal/verify"
 )
 
 func parseArgs(j *store.Job) map[string]any {
@@ -89,6 +92,25 @@ func cfgBase(d *Deps) *storeBaseCfg {
 		b = d.Cfg.LibgenBase
 	}
 	return &storeBaseCfg{libgenBase: b}
+}
+
+// activateConfig makes the job's effective settings the active global config,
+// matching what the CLI does before running the fetch/ingest pipeline
+// (internal/ingest, remote, seriesmap and kavita read config.GetSettings()).
+func activateConfig(d *Deps) *config.Settings {
+	cfg := d.Cfg
+	if cfg == nil {
+		cfg = config.GetSettings()
+	}
+	return config.SetActive(cfg)
+}
+
+func sshBackend(cfg *config.Settings) bool {
+	if cfg == nil {
+		return false
+	}
+	b := strings.ToLower(strings.TrimSpace(cfg.Backend))
+	return b != "" && b != "local"
 }
 
 // ---- RefreshSeries ----
@@ -435,9 +457,76 @@ func nextVolumeNumber(ctx context.Context, d *store.DB, s *store.Series) int {
 	return base + 1
 }
 
-// grabQueueItem fetches, stores in the library and records history for a queue row.
+// enrichDownloadedEpub runs metadata/cover enrichment on a downloaded epub,
+// mirroring the CLI run/fetch pipeline. Enrichment never blocks the import.
+func enrichDownloadedEpub(res map[string]any, item map[string]any, l *Logger) {
+	if getStr(res, "status") != "downloaded" || strings.ToLower(getStr(res, "ext")) != "epub" {
+		return
+	}
+	file := getStr(res, "file")
+	if file == "" {
+		return
+	}
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				res["metadata_enrichment"] = map[string]any{
+					"performed": false, "error": truncateStr(fmt.Sprintf("%v", rec), 200),
+				}
+				l.Logf("  enrichment error (continuing): %s", truncateStr(fmt.Sprintf("%v", rec), 150))
+			}
+		}()
+		var smMap map[string]any
+		if m, ok := res["source_meta"].(map[string]any); ok {
+			smMap = m
+		}
+		info := enrich.EnrichEpub(file, queue.Item(item), enrich.EnrichOptions{
+			SourceMeta: enrich.SourceMetaFromMap(smMap),
+			Log:        l.Callback(),
+		})
+		res["metadata_enrichment"] = info
+		if info.Performed {
+			lookupSrc := "None"
+			if info.Lookup != nil {
+				lookupSrc = info.Lookup.Source
+			}
+			errStr := "None"
+			if info.Error != nil {
+				errStr = *info.Error
+			}
+			l.Logf("  enrichment %s: cover_embedded=%v lookup=%s error=%s",
+				itemDisplay(item), info.CoverEmbedded, lookupSrc, errStr)
+		}
+		fresh := verify.ReadEpubMeta(file)
+		if fresh != nil {
+			if _, ok := res["epub_title"]; ok || fresh.Title != "" {
+				res["epub_title"] = fresh.Title
+			}
+			if _, ok := res["epub_author"]; ok || fresh.Creator != "" {
+				res["epub_author"] = fresh.Creator
+			}
+			if _, ok := res["epub_language"]; ok || fresh.Language != "" {
+				res["epub_language"] = fresh.Language
+			}
+		}
+	}()
+}
+
+func itemDisplay(item map[string]any) string {
+	series := getStr(item, "series")
+	title := getStr(item, "title")
+	num := getStr(item, "num")
+	if series == "" {
+		return title
+	}
+	return fmt.Sprintf("%s #%s — %s", series, num, title)
+}
+
+// grabQueueItem fetches, stores in the library (local or ssh ingest) and
+// records history/file rows for a queue row.
 func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *store.QueueItem,
 	item map[string]any, workdir string, haveWorkdir bool) (bool, error) {
+	cfg := activateConfig(d)
 	if !haveWorkdir {
 		workdir = filepath.Join(os.TempDir(), fmt.Sprintf("librarry-job-%d", j.ID))
 	}
@@ -471,6 +560,8 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 	if md5 == "" {
 		md5 = qi.CandidateMD5
 	}
+	// Metadata/cover enrichment, same as the CLI fetch/run pipeline.
+	enrichDownloadedEpub(res, item, l)
 	qi.File = file
 	qi.Ext = ext
 	qi.Source = firstNonEmptyStr(getStr(res, "source"), qi.Source)
@@ -505,9 +596,13 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 	qi.DownloadID = md5
 	qi.CandidateMD5 = md5
 
+	if sshBackend(cfg) {
+		return grabQueueItemRemote(ctx, j, d, l, qi, item, res, file, ext, md5, cfg)
+	}
+
 	libraryDir := ""
-	if d.Cfg != nil {
-		libraryDir = d.Cfg.LibraryDir
+	if cfg != nil {
+		libraryDir = cfg.LibraryDir
 	}
 	if libraryDir == "" {
 		qi.Status = "failed"
@@ -516,7 +611,8 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 		return false, nil
 	}
 	entry := seriesmap.BuildEntry(item)
-	dst := filepath.Join(libraryDir, seriesmap.GetStr(entry, "dst"), seriesmap.GetStr(entry, "filename")+ext)
+	extDot := "." + strings.TrimPrefix(ext, ".")
+	dst := filepath.Join(libraryDir, seriesmap.GetStr(entry, "dst"), seriesmap.GetStr(entry, "filename")+extDot)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		qi.Status = "failed"
 		qi.Reason = "mkdir: " + err.Error()
@@ -544,7 +640,7 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 	})
 	// Verified file row.
 	if qi.BookID != nil {
-		upsertVerifiedFile(ctx, d, *qi.BookID, dst, seriesmap.GetStr(entry, "dst")+"/"+seriesmap.GetStr(entry, "filename")+ext,
+		upsertVerifiedFile(ctx, d, *qi.BookID, dst, seriesmap.GetStr(entry, "dst")+"/"+seriesmap.GetStr(entry, "filename")+extDot,
 			ext, qi.Size, qi.Pages, md5, "queue")
 		if b, berr := d.DB.GetBook(ctx, *qi.BookID); berr == nil {
 			b.Status = "imported"
@@ -555,6 +651,191 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 		})
 	}
 	l.Logf("imported %s -> %s", qi.Title, dst)
+	return true, nil
+}
+
+// grabQueueItemRemote runs the ssh save/ingest pipeline used by CLI run:
+// upload to inbox (skip rules) -> watcher -> patch -> series-map -> sweep ->
+// library wait -> Kavita scan/refresh -> DB verify, then updates queue, book,
+// file and history rows.
+func grabQueueItemRemote(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *store.QueueItem,
+	item map[string]any, state map[string]any, file, ext, md5 string, cfg *config.Settings) (bool, error) {
+	rp := d.remotePipeline()
+	log := l.Callback()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	l.Logf("ingest start %s file=%s (backend=ssh host=%s)", qi.Title, file, cfg.SSHHost)
+	ingRes, err := rp.IngestItem(item, file, state, log)
+	if err != nil {
+		reason := truncateStr(err.Error(), 300)
+		qi.Status = "failed"
+		qi.Stage = "downloaded"
+		qi.FailedStage = "ingest"
+		qi.Reason = reason
+		_ = d.DB.UpdateQueueItem(ctx, qi)
+		recordHistory(ctx, d, j, qi, "import_failed", map[string]any{
+			"origin": "job", "job_id": j.ID, "stage": "ingest", "reason": reason,
+			"md5": md5, "ext": ext, "source": qi.Source,
+		})
+		l.Logf("ingest FAILED %s: %s", qi.Title, reason)
+		return false, nil
+	}
+	libraryPath := getStr(ingRes, "library_path")
+	qi.Status = "importing"
+	qi.Stage = "ingested"
+	qi.FailedStage = ""
+	qi.Reason = ""
+	qi.Verified = false
+	qi.LibraryPath = libraryPath
+	if sz, ok := anyInt64(ingRes["library_size"]); ok && sz > 0 {
+		qi.Size = &sz
+	}
+	if err := d.DB.UpdateQueueItem(ctx, qi); err != nil {
+		return false, err
+	}
+	l.Logf("ingest ok %s -> %s", qi.Title, libraryPath)
+
+	// Kavita scan/refresh + DB verification (same sequence as CLI run).
+	var baseline any
+	if db, derr := rp.DBStatus(nil, nil); derr == nil {
+		if v, ok := db["mediaerrors"]; ok {
+			baseline = v
+		} else {
+			baseline = float64(0)
+		}
+	} else {
+		l.Logf("baseline db_status error: %s", truncateStr(derr.Error(), 150))
+	}
+	if _, serr := rp.ScanAndRefresh(remoteScanWait, remoteRefreshWait, log); serr != nil {
+		reason := "Kavita scan/refresh failed: " + truncateStr(serr.Error(), 200)
+		qi.Status = "failed"
+		qi.FailedStage = "verify"
+		qi.Reason = reason
+		_ = d.DB.UpdateQueueItem(ctx, qi)
+		recordHistory(ctx, d, j, qi, "verify_failed", map[string]any{
+			"origin": "job", "job_id": j.ID, "stage": "verify", "reason": reason,
+			"md5": md5, "path": libraryPath,
+		})
+		l.Logf("verify FAILED %s: %s", qi.Title, reason)
+		return false, nil
+	}
+	series := qi.Series
+	if series == "" {
+		series = qi.Title
+	}
+	num := qi.Num
+	if num == "" {
+		num = "None"
+	}
+	var last map[string]any
+	var matchRes map[string]any
+	ok := false
+	for attempt := 0; attempt < remoteVerifyAttempts; attempt++ {
+		db, derr := rp.DBStatus(&series, &num)
+		if derr != nil {
+			last = map[string]any{"error": truncateStr(derr.Error(), 200)}
+		} else {
+			last = db
+			match := anyMap(db["match"])
+			me := anyFloat(db["mediaerrors"])
+			base := anyFloat(baseline)
+			if match != nil {
+				if vol := anyMap(match["volume"]); vol != nil && anyFloat(vol["pages"]) > 0 && me <= base {
+					ok = true
+					matchRes = db
+					break
+				}
+			}
+		}
+		if attempt < remoteVerifyAttempts-1 {
+			sleepCtx(ctx, remoteVerifyPoll)
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+		}
+	}
+	if !ok {
+		var match map[string]any
+		var me any
+		if last != nil {
+			match = anyMap(last["match"])
+			me = last["mediaerrors"]
+		}
+		var reason string
+		if last != nil && getStr(last, "error") != "" {
+			reason = fmt.Sprintf("DB verification error: %s", truncateStr(getStr(last, "error"), 200))
+		} else if me != nil && anyFloat(me) != 0 {
+			reason = fmt.Sprintf("MediaError count is %v after ingest", me)
+		} else if match == nil {
+			reason = fmt.Sprintf("not found in Kavita DB as series '%s' #%s", series, num)
+		} else if vol := anyMap(match["volume"]); vol != nil && anyFloat(vol["pages"]) <= 0 {
+			reason = fmt.Sprintf("volume found but page count is 0 (pages=%v)", vol["pages"])
+		} else {
+			reason = "DB verification failed"
+		}
+		qi.Status = "failed"
+		qi.FailedStage = "verify"
+		qi.Reason = reason
+		qi.Verified = false
+		_ = d.DB.UpdateQueueItem(ctx, qi)
+		recordHistory(ctx, d, j, qi, "verify_failed", map[string]any{
+			"origin": "job", "job_id": j.ID, "stage": "verify", "reason": reason,
+			"md5": md5, "path": libraryPath,
+		})
+		l.Logf("verify FAILED %s: %s", qi.Title, reason)
+		return false, nil
+	}
+	match := anyMap(matchRes["match"])
+	vol := anyMap(match["volume"])
+	sr := anyMap(match["series"])
+	if files := anyStringList(vol["files"]); len(files) > 0 {
+		libraryPath = files[0]
+		qi.LibraryPath = libraryPath
+	}
+	if pages, okp := anyInt64(vol["pages"]); okp {
+		qi.Pages = &pages
+	}
+	if me, okm := anyInt64(matchRes["mediaerrors"]); okm {
+		qi.MediaErrors = &me
+	}
+	if id, oki := anyInt64(sr["id"]); oki {
+		qi.KavitaSeriesID = &id
+	}
+	if id, oki := anyInt64(vol["id"]); oki {
+		qi.KavitaVolumeID = &id
+	}
+	qi.Status = "completed"
+	qi.Stage = "verified"
+	qi.FailedStage = ""
+	qi.Reason = ""
+	qi.Verified = true
+	if err := d.DB.UpdateQueueItem(ctx, qi); err != nil {
+		return false, err
+	}
+	l.Logf("verify OK %s series_id=%v volume=%v pages=%v mediaerrors=%v",
+		qi.Title, sr["id"], vol["name"], vol["pages"], matchRes["mediaerrors"])
+	recordHistory(ctx, d, j, qi, "grabbed", map[string]any{
+		"origin": "job", "job_id": j.ID, "md5": md5, "ext": ext, "source": qi.Source,
+	})
+	if qi.BookID != nil {
+		format := strings.TrimPrefix(strings.ToLower(filepath.Ext(libraryPath)), ".")
+		if format == "" {
+			format = "epub"
+		}
+		rel := seriesmap.ExpectedLibraryRelpath(item, format)
+		upsertVerifiedFile(ctx, d, *qi.BookID, libraryPath, rel, format, qi.Size, qi.Pages, md5, "queue")
+		if b, berr := d.DB.GetBook(ctx, *qi.BookID); berr == nil {
+			b.Status = "imported"
+			_ = d.DB.UpdateBook(ctx, b)
+		}
+		recordHistory(ctx, d, j, qi, "imported", map[string]any{
+			"origin": "job", "job_id": j.ID, "path": libraryPath, "md5": md5,
+			"pages": qi.Pages, "mediaerrors": matchRes["mediaerrors"],
+			"kavita_series_id": sr["id"], "kavita_volume_id": vol["id"],
+		})
+	}
+	l.Logf("imported %s -> %s", qi.Title, libraryPath)
 	return true, nil
 }
 
@@ -594,6 +875,7 @@ func upsertVerifiedFile(ctx context.Context, d *Deps, bookID int64, path, relpat
 }
 
 func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+	activateConfig(d)
 	args := parseArgs(j)
 	grab := settingRawBool(ctx, d.DB, "search.grab_after_search", true)
 	if v, ok := args["grab"].(bool); ok {
@@ -624,6 +906,7 @@ func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 }
 
 func handleRSSSync(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+	activateConfig(d)
 	args := parseArgs(j)
 	grab := false
 	if v, ok := args["grab"].(bool); ok {
@@ -654,6 +937,7 @@ func handleRSSSync(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, 
 // ---- ImportScan ----
 
 func handleImportScan(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+	activateConfig(d)
 	args := parseArgs(j)
 	pathFilter, _ := args["path"].(string)
 	rows, err := d.DB.ListQueueForImportScan(ctx)
