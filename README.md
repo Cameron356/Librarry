@@ -22,6 +22,29 @@ see "Headless browser (Libby fallback)" below.
 
 ---
 
+## Screenshots
+
+![Dashboard](docs/screenshots/02-dashboard.png)
+
+| Login | Series |
+|---|---|
+| ![Login](docs/screenshots/01-login.png) | ![Series](docs/screenshots/03-series.png) |
+| **Series detail** | **Search** |
+| ![Series detail](docs/screenshots/04-series-detail.png) | ![Search](docs/screenshots/05-search.png) |
+| **Queue** | **History** |
+| ![Queue](docs/screenshots/06-queue.png) | ![History](docs/screenshots/07-history.png) |
+| **Wanted** | **Calendar** |
+| ![Wanted](docs/screenshots/08-wanted.png) | ![Calendar](docs/screenshots/09-calendar.png) |
+| **Loans** | **Holds** |
+| ![Loans](docs/screenshots/10-loans.png) | ![Holds](docs/screenshots/11-holds.png) |
+| **Notifications** | **Settings** |
+| ![Notifications](docs/screenshots/12-notifications.png) | ![Settings](docs/screenshots/13-settings.png) |
+
+Shots are from the staging instance on fTower (real library data). Regenerate
+after UI changes with `web/scripts/screenshots.mjs` (see `web/README.md`).
+
+---
+
 ## Install
 
 ### Binary

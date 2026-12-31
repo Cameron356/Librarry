@@ -47,7 +47,10 @@ await page.fill('input[name="username"]', USER);
 await page.fill('input[name="password"]', PASS);
 await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 await page.locator('.page-head h1').filter({ hasText: 'Dashboard' }).waitFor();
-await page.waitForTimeout(3000);
+await page.waitForTimeout(1500);
+// hide transient toasts so the README shots are clean
+await page.addStyleTag({ content: '.toast,.toasts,.notification{display:none!important}' });
+await page.waitForTimeout(300);
 await shot(page, '02-dashboard.png');
 
 // 3. Series list.

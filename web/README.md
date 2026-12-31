@@ -219,3 +219,15 @@ SPA fallback, API non-shadowing, base_path redirects and graceful degradation.
   admin-only as well.
 - `DELETE /queue/{id}?remove_from_client=true` can return `500 internal` when the client call fails
   (by design, row unchanged); the UI shows the error message and keeps the modal open.
+
+## Screenshots
+
+The README shots in `docs/screenshots/` are captured from a running instance
+(login, dashboard, series, search, queue, …):
+
+```bash
+LIBRARRY_URL=http://127.0.0.1:8787 LIBRARRY_PASSWORD=... node web/scripts/screenshots.mjs
+```
+
+Writes `01-login.png` … `13-settings.png` into `docs/screenshots/` (override with
+`LIBRARRY_SHOTS_DIR`).
