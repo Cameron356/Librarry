@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -61,37 +60,6 @@ func settingRawInt(ctx context.Context, d *store.DB, key string, def int) int {
 		return int(n)
 	}
 	return def
-}
-
-// libgenBase resolves the search base URL: enabled libgen indexer extra.base_url
-// first, else config libgen.base_url.
-func libgenBase(ctx context.Context, d *store.DB, cfg *storeBaseCfg) (base string, source string) {
-	base = cfg.libgenBase
-	source = "libgen"
-	if idx, err := d.IndexerByName(ctx, "libgen"); err == nil && idx != nil && idx.Enabled {
-		var extra map[string]any
-		if json.Unmarshal([]byte(idx.Extra), &extra) == nil {
-			if v, ok := extra["base_url"].(string); ok && v != "" {
-				base = v
-			}
-		}
-		source = idx.Name
-	}
-	return base, source
-}
-
-// storeBaseCfg is a small wrapper so handlers do not depend on the full config type
-// in helper signatures.
-type storeBaseCfg struct {
-	libgenBase string
-}
-
-func cfgBase(d *Deps) *storeBaseCfg {
-	b := "https://libgen.gl"
-	if d.Cfg != nil && d.Cfg.LibgenBase != "" {
-		b = d.Cfg.LibgenBase
-	}
-	return &storeBaseCfg{libgenBase: b}
 }
 
 // activateConfig makes the job's effective settings the active global config,
@@ -151,23 +119,6 @@ func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 
 // ---- SearchMissing / SearchSeries / RSSSync ----
 
-type scanStats struct {
-	SeriesScanned int
-	Candidates    int
-	Queued        int
-	Imported      int
-	Errors        int
-	NewVolumes    int
-}
-
-type scanOptions struct {
-	Grab         bool
-	Limit        int
-	NewOnly      bool
-	MaxPerSeries int
-	Query        string
-}
-
 func resolveSeriesScope(ctx context.Context, d *Deps, j *store.Job) ([]store.Series, error) {
 	if j.BookID != nil {
 		b, err := d.DB.GetBook(ctx, *j.BookID)
@@ -207,236 +158,6 @@ func resolveSeriesScope(ctx context.Context, d *Deps, j *store.Job) ([]store.Ser
 		return nil, err
 	}
 	return list, nil
-}
-
-func ownedSetsForSeries(ctx context.Context, d *store.DB, s *store.Series) ([]map[string]bool, error) {
-	owned := []map[string]bool{}
-	// Queue titles for this series.
-	items, _, err := d.ListQueue(ctx, store.QueueFilter{SeriesID: &s.ID, Limit: 100000})
-	if err != nil {
-		return nil, err
-	}
-	for _, q := range items {
-		if q.Status == "cancelled" {
-			continue
-		}
-		owned = append(owned, ownedTokens(q.Title))
-	}
-	// Verified files' book titles.
-	books, _, err := d.ListBooks(ctx, store.BookFilter{SeriesID: &s.ID, HasFile: boolPtr(true), Limit: 100000})
-	if err != nil {
-		return nil, err
-	}
-	for _, b := range books {
-		owned = append(owned, ownedTokens(b.Title))
-	}
-	return owned, nil
-}
-
-func boolPtr(b bool) *bool { return &b }
-
-func ownedTokens(title string) map[string]bool { return queue.Tokens(title) }
-
-func scanAndQueue(ctx context.Context, j *store.Job, d *Deps, l *Logger, series []store.Series, opts scanOptions) (*scanStats, error) {
-	stats := &scanStats{}
-	base, source := libgenBase(ctx, d.DB, cfgBase(d))
-	workdirRoot := ""
-	if d.Cfg != nil {
-		workdirRoot = filepath.Join(d.Cfg.Work, "jobs")
-	}
-	op := libgen.Opener()
-	for si := range series {
-		if ctx.Err() != nil {
-			return stats, ctx.Err()
-		}
-		if opts.Limit > 0 && stats.Queued >= opts.Limit {
-			break
-		}
-		s := series[si]
-		stats.SeriesScanned++
-		entry := map[string]any{
-			"series": s.Name,
-			"author": s.Author,
-			"match":  s.Match,
-			"query":  s.Query,
-		}
-		if opts.Query != "" {
-			entry["query"] = opts.Query
-		}
-		if s.LastNum != nil {
-			entry["last_num"] = *s.LastNum
-		}
-		owned, err := ownedSetsForSeries(ctx, d.DB, &s)
-		if err != nil {
-			return stats, err
-		}
-		rows := watchSearchRows(op, entry, base)
-		cands := watchFilterCandidates(rows, entry, owned)
-		stats.Candidates += len(cands)
-		distinct := watchDistinctVolumes(cands)
-		if opts.NewOnly {
-			// New-volume-only: candidate title must pass match_tokens (when set).
-			filtered := distinct[:0]
-			for _, c := range distinct {
-				title := watchCleanTitle(getStr(c, "title"))
-				if len(s.Match) > 0 && !watchIntersects(title, s.Match) {
-					continue
-				}
-				filtered = append(filtered, c)
-			}
-			distinct = filtered
-		}
-		maxPer := opts.MaxPerSeries
-		if maxPer <= 0 {
-			maxPer = 3
-		}
-		if len(distinct) > maxPer {
-			distinct = distinct[:maxPer]
-		}
-		nextNum := nextVolumeNumber(ctx, d.DB, &s)
-		for ci, cand := range distinct {
-			if opts.Limit > 0 && stats.Queued >= opts.Limit {
-				break
-			}
-			rawTitle := getStr(cand, "title")
-			title := watchCleanTitle(rawTitle)
-			if title == "" {
-				continue
-			}
-			md5 := getStr(cand, "md5")
-			var book *store.Book
-			titleNorm := store.TitleNorm(title)
-			if s.ID > 0 {
-				if b, berr := d.DB.BookBySeriesTitle(ctx, &s.ID, titleNorm); berr == nil {
-					book = b
-				}
-			}
-			// Skip if an active queue row already exists for this item key.
-			itemKey := s.Name + "|" + title
-			if existing, qerr := d.DB.QueueByItemKey(ctx, itemKey); qerr == nil {
-				switch existing.Status {
-				case "completed", "pending", "queued", "searching", "downloading", "importing":
-					continue
-				}
-			}
-			num := ""
-			if book != nil {
-				num = book.SeriesIndexRaw
-			} else {
-				num = strconv.Itoa(nextNum + ci)
-			}
-			if book == nil {
-				nb := &store.Book{
-					Title:          title,
-					SeriesIndexRaw: num,
-					Author:         s.Author,
-					Monitored:      true,
-					Status:         "wanted",
-					Sources:        []string{"job"},
-				}
-				if s.ID > 0 {
-					sid := s.ID
-					nb.SeriesID = &sid
-					nb.Series = s.Name
-				}
-				if f, perr := strconv.ParseFloat(num, 64); perr == nil {
-					nb.SeriesIndex = &f
-				}
-				if err := d.DB.CreateBook(ctx, nb); err != nil {
-					l.Logf("create book failed: %v", err)
-					stats.Errors++
-					continue
-				}
-				book = nb
-			}
-			item := map[string]any{
-				"series": s.Name, "num": num, "title": title,
-				"author": s.Author, "query": opts.Query,
-			}
-			queries := libgen.QueriesFor(item)
-			qJSON, _ := json.Marshal(queries)
-			pickJSON, _ := json.Marshal(cand)
-			candsJSON, _ := json.Marshal(libgen.SummarizeCandidates(distinct, 20))
-			qi := &store.QueueItem{
-				BookID:       &book.ID,
-				Series:       s.Name,
-				Num:          num,
-				Title:        title,
-				Author:       s.Author,
-				Query:        opts.Query,
-				ItemKey:      itemKey,
-				Status:       "pending",
-				Source:       source,
-				CandidateMD5: md5,
-				Pick:         string(pickJSON),
-				Queries:      string(qJSON),
-				Candidates:   string(candsJSON),
-			}
-			if s.ID > 0 {
-				sid := s.ID
-				qi.SeriesID = &sid
-			}
-			if existing, qerr := d.DB.QueueByItemKey(ctx, itemKey); qerr == nil {
-				existing.Status = "pending"
-				existing.Reason = ""
-				existing.Source = source
-				existing.CandidateMD5 = md5
-				existing.Pick = qi.Pick
-				existing.Queries = qi.Queries
-				existing.Candidates = qi.Candidates
-				existing.BookID = qi.BookID
-				if err := d.DB.UpdateQueueItem(ctx, existing); err != nil {
-					stats.Errors++
-					continue
-				}
-				qi = existing
-			} else if err := d.DB.CreateQueueItem(ctx, qi); err != nil {
-				l.Logf("create queue row failed: %v", err)
-				stats.Errors++
-				continue
-			}
-			stats.Queued++
-			if opts.NewOnly {
-				stats.NewVolumes++
-			}
-			// history 'search' row summarizing the find
-			histData, _ := json.Marshal(map[string]any{
-				"origin": "job", "job_id": j.ID, "md5": md5, "title": title,
-				"queries": queries, "candidates": len(distinct),
-			})
-			h := &store.History{
-				BookID: &book.ID, Series: s.Name, Title: title, Num: num,
-				EventType: "search", Source: source, DownloadID: md5, Data: string(histData),
-			}
-			if s.ID > 0 {
-				sid := s.ID
-				h.SeriesID = &sid
-			}
-			if err := d.DB.CreateHistory(ctx, h); err != nil {
-				l.Logf("create history failed: %v", err)
-			}
-			if opts.Grab {
-				wd := filepath.Join(workdirRoot, fmt.Sprintf("job%d", j.ID))
-				ok, gerr := grabQueueItem(ctx, j, d, l, qi, item, wd, workdirRoot != "")
-				if gerr != nil {
-					l.Logf("grab %s failed: %v", title, gerr)
-					stats.Errors++
-				}
-				if ok {
-					stats.Imported++
-					if opts.NewOnly && s.ID > 0 {
-						n := int64(nextNum + ci)
-						s.LastNum = &n
-						if uerr := d.DB.UpdateSeries(ctx, &s); uerr != nil {
-							l.Logf("bump last_num failed: %v", uerr)
-						}
-					}
-				}
-			}
-		}
-		l.Logf("scanned series %q: candidates=%d", s.Name, len(cands))
-	}
-	return stats, nil
 }
 
 func nextVolumeNumber(ctx context.Context, d *store.DB, s *store.Series) int {
@@ -890,18 +611,20 @@ func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 	if err != nil {
 		return nil, err
 	}
-	stats, err := scanAndQueue(ctx, j, d, l, series, scanOptions{
+	res, err := scanSeriesWithEngine(ctx, j, d, l, series, engineScanOptions{
 		Grab: grab, Limit: limit, Query: query, MaxPerSeries: 3,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"series_scanned": stats.SeriesScanned,
-		"candidates":     stats.Candidates,
-		"queued":         stats.Queued,
-		"imported":       stats.Imported,
-		"errors":         stats.Errors,
+		"series_scanned": res.SeriesScanned,
+		"candidates":     res.Candidates,
+		"queued":         res.Queued,
+		"imported":       res.Imported,
+		"errors":         res.Errors,
+		"indexers_used":  res.IndexersUsed,
+		"blocklisted":    res.Blocklisted,
 	}, nil
 }
 
@@ -921,16 +644,22 @@ func handleRSSSync(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, 
 	if err != nil {
 		return nil, err
 	}
-	stats, err := scanAndQueue(ctx, j, d, l, series, scanOptions{
+	res, err := scanSeriesWithEngine(ctx, j, d, l, series, engineScanOptions{
 		Grab: grab, Limit: limit, NewOnly: true, Query: query, MaxPerSeries: 3,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"series_scanned": stats.SeriesScanned,
-		"new_volumes":    stats.NewVolumes,
-		"queued":         stats.Queued,
+		"series_scanned": res.SeriesScanned,
+		"new_volumes":    res.NewVolumes,
+		"queued":         res.Queued,
+		"indexers_used":  res.IndexersUsed,
+		"rss_items":      res.RSSItems,
+		"skipped_seen":   res.SkippedSeen,
+		"blocklisted":    res.Blocklisted,
+		"indexer_errors": res.IndexerErrors,
+		"grabbed":        res.Grabbed,
 	}, nil
 }
 

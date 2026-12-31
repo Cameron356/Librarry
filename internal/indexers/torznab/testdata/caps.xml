@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<caps>
+  <server title="Prowlarr" version="1.0"/>
+  <limits max="100" default="50"/>
+  <searching>
+    <search available="yes" supported="yes" supportedParams="q"/>
+    <booksearch available="yes" supported="yes" supportedParams="title,author"/>
+    <tvsearch available="no" supported="no"/>
+  </searching>
+  <categories>
+    <category id="7000" name="Books">
+      <subcat id="7020" name="EBook"/>
+      <subcat id="3030" name="Comics"/>
+    </category>
+    <category id="8000" name="Other"/>
+  </categories>
+</caps>

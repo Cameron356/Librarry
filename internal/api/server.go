@@ -189,11 +189,18 @@ func (s *Server) mountAPI(r chi.Router) {
 		r.Get("/indexer", s.adminWrapped(s.handleListIndexers))
 		r.Post("/indexer", s.adminWrapped(s.handleCreateIndexer))
 		r.Post("/indexer/test", s.adminWrapped(s.handleTestIndexerUnsaved))
+		r.Post("/indexer/import/prowlarr", s.adminWrapped(s.handleImportProwlarr))
 		r.Get("/indexer/{id}", s.adminWrapped(s.handleGetIndexer))
 		r.Put("/indexer/{id}", s.adminWrapped(s.handlePutIndexer))
 		r.Patch("/indexer/{id}", s.adminWrapped(s.handlePatchIndexer))
 		r.Delete("/indexer/{id}", s.adminWrapped(s.handleDeleteIndexer))
 		r.Post("/indexer/{id}/test", s.adminWrapped(s.handleTestIndexerSaved))
+		r.Get("/indexer/{id}/caps", s.adminWrapped(s.handleIndexerCaps))
+
+		// Blocklist
+		r.Get("/blocklist", s.adminWrapped(s.handleListBlocklist))
+		r.Post("/blocklist", s.adminWrapped(s.handleCreateBlocklist))
+		r.Delete("/blocklist/{id}", s.adminWrapped(s.handleDeleteBlocklist))
 
 		// Download clients
 		r.Get("/downloadclient", s.adminWrapped(s.handleListDCl))

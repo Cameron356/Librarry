@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <title>Prowlarr</title>
+    <item>
+      <title>Chuck Dixon - Run (Levon Cade #3) [EPUB] (2019)</title>
+      <guid>a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4</guid>
+      <link>http://prowlarr:9696/1/download/abc.torrent</link>
+      <comments>http://prowlarr:9696/details/abc</comments>
+      <pubDate>Mon, 02 Jan 2026 15:04:05 +0000</pubDate>
+      <enclosure url="http://prowlarr:9696/1/download/abc.torrent" type="application/x-bittorrent" length="1258291"/>
+      <torznab:attr name="category" value="7000"/>
+      <torznab:attr name="category" value="7020"/>
+      <torznab:attr name="size" value="1258291"/>
+      <torznab:attr name="seeders" value="12"/>
+      <torznab:attr name="leechers" value="3"/>
+      <torznab:attr name="grabs" value="44"/>
+      <torznab:attr name="year" value="2019"/>
+      <torznab:attr name="author" value="Chuck Dixon"/>
+      <torznab:attr name="language" value="en"/>
+      <torznab:attr name="infohash" value="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"/>
+    </item>
+    <item>
+      <title>ISO Title \xe9</title>
+      <guid>deadbeefdeadbeefdeadbeefdeadbeef</guid>
+      <link>http://prowlarr:9696/1/download/nzb.nzb</link>
+      <enclosure url="http://prowlarr:9696/1/download/nzb.nzb" type="application/x-nzb" length="2048"/>
+    </item>
+  </channel>
+</rss>

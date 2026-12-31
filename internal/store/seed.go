@@ -22,6 +22,24 @@ var seedSettings = []struct{ key, value string }{
 	{"backup.keep", "7"},
 	{"health.probe_cache_seconds", "300"},
 	{"ui.title", `"Librarry"`},
+	// Phase 3–4 settings (docs/PHASE3-4-SPEC.md §3)
+	{"scheduler.QueueSync.interval_seconds", "30"},
+	{"indexer.request_timeout_seconds", "20"},
+	{"indexer.caps_cache_seconds", "86400"},
+	{"search.recall_gate", "0.75"},
+	{"search.min_score", "0.1"},
+	{"search.allowed_formats", `["epub","pdf","mobi","azw3","azw"]`},
+	{"search.automatic_max_per_series", "3"},
+	{"search.interactive_default_limit", "25"},
+	{"search.dedupe_window_days", "60"},
+	{"search.allow_zlib_phone_automatic", "false"},
+	{"zlib_phone.quota_exhausted_until", `""`},
+	{"grab.max_candidates", "3"},
+	{"queue.max_retries", "3"},
+	{"queue.retry_backoff", `"30s,2m,10m"`},
+	{"queue.client_grace_seconds", "120"},
+	{"queue.stall_timeout_minutes", "0"},
+	{"blocklist.auto_on_verify_failure", "true"},
 }
 
 // Seed inserts default settings and the built-in libgen indexer when absent.

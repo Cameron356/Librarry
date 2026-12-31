@@ -78,7 +78,14 @@ func NewManager(deps Deps) *Manager {
 	m.handlers["ImportScan"] = handleImportScan
 	m.handlers["Backup"] = handleBackup
 	m.handlers["HealthCheck"] = handleHealthCheck
+	m.handlers["QueueSync"] = handleQueueSyncStub
 	return m
+}
+
+// handleQueueSyncStub is the clean phase-3 seam for QueueSync. The real client
+// polling handler arrives in phase 4 with download clients.
+func handleQueueSyncStub(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
+	return nil, errors.New("QueueSync requires download clients (phase 4)")
 }
 
 // Register replaces the handler for a job name (tests).

@@ -146,6 +146,24 @@ var knownSettings = map[string]bool{
 	"backup.keep":                              true,
 	"health.probe_cache_seconds":               true,
 	"ui.title":                                 true,
+	// Phase 3–4 settings
+	"scheduler.QueueSync.interval_seconds": true,
+	"indexer.request_timeout_seconds":      true,
+	"indexer.caps_cache_seconds":           true,
+	"search.recall_gate":                   true,
+	"search.min_score":                     true,
+	"search.allowed_formats":               true,
+	"search.automatic_max_per_series":      true,
+	"search.interactive_default_limit":     true,
+	"search.dedupe_window_days":            true,
+	"search.allow_zlib_phone_automatic":    true,
+	"zlib_phone.quota_exhausted_until":     true,
+	"grab.max_candidates":                  true,
+	"queue.max_retries":                    true,
+	"queue.retry_backoff":                  true,
+	"queue.client_grace_seconds":           true,
+	"queue.stall_timeout_minutes":          true,
+	"blocklist.auto_on_verify_failure":     true,
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {

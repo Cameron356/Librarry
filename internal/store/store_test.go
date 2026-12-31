@@ -34,8 +34,8 @@ func TestMigrateFromScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := d.UserVersion(ctx)
-	if err != nil || v != 1 {
-		t.Fatalf("user_version = %d, %v; want 1", v, err)
+	if err != nil || v != 2 {
+		t.Fatalf("user_version = %d, %v; want 2", v, err)
 	}
 	counts, err := d.TableCounts(ctx)
 	if err != nil {
@@ -54,8 +54,8 @@ func TestMigrateFromScratch(t *testing.T) {
 			t.Errorf("missing table %s", name)
 		}
 	}
-	if counts["schema_migrations"] != 1 {
-		t.Fatalf("schema_migrations count = %d, want 1", counts["schema_migrations"])
+	if counts["schema_migrations"] != 2 {
+		t.Fatalf("schema_migrations count = %d, want 2", counts["schema_migrations"])
 	}
 	var name, checksum string
 	if err := d.QueryRowContext(ctx, `SELECT name, checksum FROM schema_migrations WHERE version=1`).Scan(&name, &checksum); err != nil {
@@ -69,11 +69,11 @@ func TestMigrateFromScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts2, _ := d.TableCounts(ctx)
-	if counts2["schema_migrations"] != 1 {
+	if counts2["schema_migrations"] != 2 {
 		t.Fatalf("second migrate changed schema_migrations count: %d", counts2["schema_migrations"])
 	}
 	v2, _ := d.UserVersion(ctx)
-	if v2 != 1 {
+	if v2 != 2 {
 		t.Fatalf("user_version after second migrate = %d", v2)
 	}
 }
@@ -93,8 +93,8 @@ func TestOpenMigrateSeed(t *testing.T) {
 	var settings, indexers int
 	_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings`).Scan(&settings)
 	_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM indexers`).Scan(&indexers)
-	if settings != 14 {
-		t.Fatalf("seeded settings = %d, want 14", settings)
+	if settings != 31 {
+		t.Fatalf("seeded settings = %d, want 31", settings)
 	}
 	if indexers != 1 {
 		t.Fatalf("seeded indexers = %d, want 1", indexers)

@@ -13,7 +13,7 @@ import (
 )
 
 var commandNames = []string{
-	"RefreshSeries", "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "Backup", "HealthCheck",
+	"RefreshSeries", "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "Backup", "HealthCheck", "QueueSync",
 }
 
 func (s *Server) jobJSON(j *store.Job, includeLog bool) map[string]any {

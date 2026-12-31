@@ -249,6 +249,58 @@ func (d *DB) QueueCountByStatus(ctx context.Context, statuses ...string) (int64,
 	return n, err
 }
 
+// ListQueueByClients returns queue rows for the given statuses that have a
+// download_client_id set (zero rows for phase 4 before clients exist).
+func (d *DB) ListQueueByClients(ctx context.Context, statuses []string) ([]QueueItem, error) {
+	where := []string{"download_client_id IS NOT NULL"}
+	args := []any{}
+	if len(statuses) > 0 {
+		ph := make([]string, len(statuses))
+		for i, s := range statuses {
+			ph[i] = "?"
+			args = append(args, s)
+		}
+		where = append(where, "status IN ("+strings.Join(ph, ",")+")")
+	}
+	rows, err := d.QueryContext(ctx, queueSelect+" WHERE "+strings.Join(where, " AND ")+" ORDER BY id ASC", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []QueueItem{}
+	for rows.Next() {
+		it, err := scanQueue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *it)
+	}
+	return out, rows.Err()
+}
+
+// HistoryReleaseSeen reports whether a history row of type 'search' or
+// 'grabbed' exists for the same indexer_id and download_id at or after since.
+func (d *DB) HistoryReleaseSeen(ctx context.Context, indexerID *int64, downloadID, since string) (bool, error) {
+	if downloadID == "" {
+		return false, nil
+	}
+	q := `SELECT COUNT(*) FROM history WHERE event_type IN ('search','grabbed') AND download_id = ?`
+	args := []any{downloadID}
+	if indexerID != nil {
+		q += " AND indexer_id = ?"
+		args = append(args, *indexerID)
+	}
+	if since != "" {
+		q += " AND occurred_at >= ?"
+		args = append(args, since)
+	}
+	var n int
+	if err := d.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // History mirrors the history table.
 type History struct {
 	ID               int64  `json:"id"`
@@ -453,13 +505,15 @@ func jsonEscape(s string) string {
 	return r.Replace(s)
 }
 
-// BlocklistAdd inserts a blocklist entry.
+// BlocklistAdd inserts a blocklist entry. title_norm is derived from title and
+// the hash is stored lowercased; duplicate hashes are a no-op.
 func (d *DB) BlocklistAdd(ctx context.Context, bookID, seriesID *int64, title, hash, source, reason, message string) error {
 	now := Now()
 	_, err := d.ExecContext(ctx,
 		`INSERT INTO blocklist(book_id, series_id, title, title_norm, hash, source, reason, message, created_at)
 		 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(hash) WHERE hash <> '' DO NOTHING`,
-		npAny(bookID), npAny(seriesID), title, TitleNorm(title), hash, source, reason, message, now)
+		npAny(bookID), npAny(seriesID), title, TitleNorm(title), strings.ToLower(strings.TrimSpace(hash)),
+		source, reason, message, now)
 	return err
 }
 

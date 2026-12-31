@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/Cameron356/librarry/internal/indexers"
 	"github.com/Cameron356/librarry/internal/store"
 )
 
@@ -281,88 +280,238 @@ func (s *Server) handleTestIndexerSaved(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) testIndexer(ctx context.Context, x *store.Indexer) map[string]any {
 	start := time.Now()
-	ok := false
-	message := ""
-	details := map[string]any{}
-	extra := map[string]any{}
-	_ = json.Unmarshal([]byte(x.Extra), &extra)
-	client := &http.Client{Timeout: 8 * time.Second}
-	switch x.Kind {
-	case "torznab", "newznab":
-		if strings.TrimSpace(x.URL) == "" {
-			message = "url is empty"
-			break
+	ix, err := indexers.BuildWithDB(x, s.Cfg, s.DB)
+	if err != nil {
+		return map[string]any{
+			"ok": false, "message": err.Error(), "elapsed_ms": time.Since(start).Milliseconds(),
+			"details": map[string]any{},
 		}
-		u := strings.TrimSpace(x.URL)
-		sep := "?"
-		if strings.Contains(u, "?") {
-			sep = "&"
-		}
-		reqURL := u + sep + "t=caps&apikey=" + url.QueryEscape(x.APIKey)
-		req, _ := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
-		resp, err := client.Do(req)
-		if err != nil {
-			message = err.Error()
-			break
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-		resp.Body.Close()
-		details["status"] = resp.StatusCode
-		if resp.StatusCode != 200 {
-			message = fmt.Sprintf("HTTP %d", resp.StatusCode)
-			break
-		}
-		txt := string(body)
-		if strings.Contains(txt, "<caps") || strings.Contains(txt, `"categories"`) {
-			ok = true
-			message = "caps ok"
-		} else {
-			message = "response missing caps/categories"
-		}
-	case "libgen":
-		base, _ := extra["base_url"].(string)
-		if base == "" && s.Cfg != nil {
-			base = s.Cfg.LibgenBase
-		}
-		req, _ := http.NewRequestWithContext(ctx, "GET", base, nil)
-		req.Header.Set("User-Agent", "book-acquire-indexer-test")
-		resp, err := client.Do(req)
-		if err != nil {
-			message = err.Error()
-			break
-		}
-		resp.Body.Close()
-		details["status"] = resp.StatusCode
-		if resp.StatusCode < 400 {
-			ok = true
-			message = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		} else {
-			message = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
-	case "zlib_phone":
-		adb := "adb"
-		args := []string{"get-state"}
-		if serial, _ := extra["serial"].(string); serial != "" {
-			args = append([]string{"-s", serial}, args...)
-		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(cctx, adb, args...).CombinedOutput()
-		if err != nil {
-			message = strings.TrimSpace(string(out) + " " + err.Error())
-		} else if strings.TrimSpace(string(out)) == "device" {
-			ok = true
-			message = "device online"
-		} else {
-			message = "unexpected adb state: " + strings.TrimSpace(string(out))
-		}
-	default:
-		message = "unknown kind " + x.Kind
+	}
+	res := ix.Test(ctx)
+	details := res.Details
+	if details == nil {
+		details = map[string]any{}
 	}
 	return map[string]any{
-		"ok":         ok,
-		"message":    message,
-		"elapsed_ms": time.Since(start).Milliseconds(),
+		"ok":         res.OK,
+		"message":    res.Message,
+		"elapsed_ms": res.ElapsedMS,
 		"details":    details,
 	}
+}
+
+func (s *Server) handleIndexerCaps(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(r, "id")
+	if !ok {
+		writeError(w, r, http.StatusBadRequest, "bad_request", "invalid indexer id", nil)
+		return
+	}
+	x, err := s.DB.GetIndexer(r.Context(), id)
+	if err != nil {
+		if isNotExist(err) {
+			writeError(w, r, http.StatusNotFound, "not_found", "indexer not found", nil)
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	ix, err := indexers.BuildWithDB(x, s.Cfg, s.DB)
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", err.Error(), nil)
+		return
+	}
+	caps, err := ix.Capabilities(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal", "failed to fetch caps",
+			map[string]any{"message": indexers.ScrubSecret(err.Error(), x.APIKey)})
+		return
+	}
+	cats := caps.Categories
+	if cats == nil {
+		cats = []indexers.Category{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"search":     caps.Search,
+		"booksearch": caps.BookSearch,
+		"tvsearch":   caps.TVSearch,
+		"searching": map[string]any{
+			"search": caps.Search, "booksearch": caps.BookSearch, "tvsearch": caps.TVSearch,
+		},
+		"categories":    cats,
+		"default_limit": caps.DefaultLimit,
+		"max_limit":     caps.MaxLimit,
+		"limits":        map[string]any{"default": caps.DefaultLimit, "max": caps.MaxLimit},
+		"protocol":      caps.Protocol,
+	})
+}
+
+func prowlarrSlug(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	lastDash := false
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastDash = false
+		} else if !lastDash {
+			b.WriteRune('-')
+			lastDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func jsonInt(v any) int64 {
+	switch t := v.(type) {
+	case float64:
+		return int64(t)
+	case json.Number:
+		n, _ := t.Int64()
+		return n
+	case int64:
+		return t
+	case int:
+		return int64(t)
+	case string:
+		var n int64
+		fmt.Sscanf(strings.TrimSpace(t), "%d", &n)
+		return n
+	}
+	return 0
+}
+
+func jsonStr(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// handleImportProwlarr upserts one indexers row per Prowlarr indexer using the
+// per-indexer Torznab proxy URL.
+func (s *Server) handleImportProwlarr(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL        string   `json:"url"`
+		APIKey     string   `json:"api_key"`
+		Protocols  []string `json:"protocols"`
+		Categories []int    `json:"categories"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		s.badBody(w, r, err)
+		return
+	}
+	base := strings.TrimRight(strings.TrimSpace(body.URL), "/")
+	if base == "" {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "url is required",
+			map[string]any{"field": "url"})
+		return
+	}
+	client := s.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", base+"/api/v1/indexer", nil)
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "invalid url", map[string]any{"field": "url"})
+		return
+	}
+	if body.APIKey != "" {
+		req.Header.Set("X-Api-Key", body.APIKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal", "prowlarr request failed",
+			map[string]any{"message": indexers.ScrubSecret(err.Error(), body.APIKey)})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeError(w, r, http.StatusInternalServerError, "internal",
+			fmt.Sprintf("prowlarr returned HTTP %d", resp.StatusCode),
+			map[string]any{"message": indexers.ScrubSecret(strings.TrimSpace(string(raw)), body.APIKey)})
+		return
+	}
+	var list []map[string]any
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	if err := dec.Decode(&list); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal", "invalid prowlarr response", nil)
+		return
+	}
+	protocolFilter := map[string]bool{}
+	for _, p := range body.Protocols {
+		protocolFilter[strings.ToLower(strings.TrimSpace(p))] = true
+	}
+	cats := body.Categories
+	if len(cats) == 0 {
+		cats = []int{7000}
+	}
+	catsJSON, _ := json.Marshal(cats)
+	created, updated, skipped := 0, 0, 0
+	items := []map[string]any{}
+	for _, it := range list {
+		id := jsonInt(it["id"])
+		protocol := strings.ToLower(strings.TrimSpace(jsonStr(it["protocol"])))
+		if protocol == "" {
+			if def, ok := it["definition"].(map[string]any); ok {
+				protocol = strings.ToLower(strings.TrimSpace(jsonStr(def["protocol"])))
+			}
+		}
+		if len(protocolFilter) > 0 && !protocolFilter[protocol] {
+			skipped++
+			continue
+		}
+		display := ""
+		if def, ok := it["definition"].(map[string]any); ok {
+			display = jsonStr(def["name"])
+		}
+		if display == "" {
+			display = jsonStr(it["name"])
+		}
+		if display == "" {
+			display = fmt.Sprintf("%d", id)
+		}
+		slug := prowlarrSlug(display)
+		if slug == "" {
+			slug = fmt.Sprintf("%d", id)
+		}
+		name := "prowlarr-" + slug
+		kind := "torznab"
+		if protocol == "usenet" {
+			kind = "newznab"
+		}
+		extra, _ := json.Marshal(map[string]any{"prowlarr_indexer_id": id, "protocol": protocol})
+		url := fmt.Sprintf("%s/%d/api", base, id)
+		if existing, gerr := s.DB.IndexerByName(r.Context(), name); gerr == nil && existing != nil {
+			existing.Kind = kind
+			existing.URL = url
+			existing.APIKey = body.APIKey
+			existing.Categories = string(catsJSON)
+			existing.Priority = 50 + int(id)
+			existing.Extra = string(extra)
+			if err := s.DB.UpdateIndexer(r.Context(), existing); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			updated++
+			items = append(items, indexerJSON(existing))
+			continue
+		}
+		x := &store.Indexer{
+			Name: name, Kind: kind, URL: url, APIKey: body.APIKey, APIPath: "/api",
+			Categories: string(catsJSON), Priority: 50 + int(id),
+			Enabled: true, EnableAutomaticSearch: true, EnableInteractiveSearch: true,
+			Extra: string(extra),
+		}
+		if err := s.DB.CreateIndexer(r.Context(), x); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		created++
+		items = append(items, indexerJSON(x))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"created": created, "updated": updated, "skipped": skipped, "items": items,
+	})
 }
