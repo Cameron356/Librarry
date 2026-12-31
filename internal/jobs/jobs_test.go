@@ -365,15 +365,16 @@ func TestSchedulerDueCalculationAndStagger(t *testing.T) {
 	}
 	// Backup 15m, RSSSync 1h, SearchMissing 2h.
 	now = t0.Add(15*time.Minute + time.Second)
-	if got := sched.Tick(ctx); len(got) != 1 || got[0] != "Backup" {
+	got = sched.Tick(ctx)
+	if !containsStr(got, "Backup") {
 		t.Fatalf("due at t0+15m: %v", got)
 	}
 	now = t0.Add(time.Hour + time.Second)
-	if got := sched.Tick(ctx); len(got) != 1 || got[0] != "RSSSync" {
+	if got := sched.Tick(ctx); !containsStr(got, "RSSSync") {
 		t.Fatalf("due at t0+1h: %v", got)
 	}
 	now = t0.Add(2*time.Hour + time.Second)
-	if got := sched.Tick(ctx); len(got) != 1 || got[0] != "SearchMissing" {
+	if got := sched.Tick(ctx); !containsStr(got, "SearchMissing") {
 		t.Fatalf("due at t0+2h: %v", got)
 	}
 
@@ -596,7 +597,7 @@ func TestBackupHandlerAndPrune(t *testing.T) {
 	}
 	defer fresh.Close()
 	v, _ := fresh.UserVersion(ctx)
-	if v != 3 {
+	if v != 4 {
 		t.Fatalf("restored schema version=%d", v)
 	}
 	_, total, err := fresh.ListSeries(ctx, store.SeriesFilter{Limit: 10})
@@ -654,3 +655,12 @@ func TestRefreshSeriesHandler(t *testing.T) {
 }
 
 var _ = os.Getenv
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

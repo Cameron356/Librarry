@@ -410,8 +410,17 @@ func IngestOnInbox(item map[string]any, state map[string]any, log func(string)) 
 
 // IngestItem runs upload -> watcher -> patch -> map -> sweep for one item.
 func IngestItem(item map[string]any, localFile string, state map[string]any, log func(string)) (map[string]any, error) {
+	return IngestItemWait(item, localFile, state, log, 180)
+}
+
+// IngestItemWait is IngestItem with a parameterised watcher wait (the ACSM /
+// lending watcher needs loans.ingest_wait_seconds, default 240).
+func IngestItemWait(item map[string]any, localFile string, state map[string]any, log func(string), waitSeconds int) (map[string]any, error) {
 	if log == nil {
 		log = func(string) {}
+	}
+	if waitSeconds <= 0 {
+		waitSeconds = 180
 	}
 	lib, err := LibraryFileExists(item)
 	if err != nil {
@@ -446,7 +455,7 @@ func IngestItem(item map[string]any, localFile string, state map[string]any, log
 	if !truthy(w["ok"]) {
 		return nil, fmt.Errorf("watcher failed: rc=%v %s", w["rc"], trunc(getStr(w, "stderr"), 150))
 	}
-	match, err := waitForIngestFile(item, before, log, 180, 5)
+	match, err := waitForIngestFile(item, before, log, waitSeconds, 5)
 	if err != nil {
 		return nil, err
 	}

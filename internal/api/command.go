@@ -14,6 +14,7 @@ import (
 
 var commandNames = []string{
 	"RefreshSeries", "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "Backup", "HealthCheck", "QueueSync", "NewReleases",
+	"LoanSync", "ReturnDueLoans", "HoldSync",
 }
 
 func (s *Server) jobJSON(j *store.Job, includeLog bool) map[string]any {
@@ -83,7 +84,7 @@ func (s *Server) handlePostCommand(w http.ResponseWriter, r *http.Request) {
 	// Role rules.
 	if id.Role != "admin" {
 		switch name {
-		case "RefreshSeries", "Backup", "HealthCheck", "NewReleases":
+		case "RefreshSeries", "Backup", "HealthCheck", "NewReleases", "LoanSync", "ReturnDueLoans", "HoldSync":
 			writeError(w, r, http.StatusForbidden, "forbidden", "admin role required for "+name, nil)
 			return
 		}
@@ -165,6 +166,10 @@ func validateCommandArgs(name string, args map[string]any) error {
 		allowed = map[string]string{"force": "bool"}
 	case "ImportScan":
 		allowed = map[string]string{"path": "string"}
+	case "LoanSync", "HoldSync":
+		allowed = map[string]string{"credentialId": "int", "dryRun": "bool"}
+	case "ReturnDueLoans":
+		allowed = map[string]string{"loanId": "int", "dryRun": "bool"}
 	}
 	for k, v := range args {
 		typ, ok := allowed[k]

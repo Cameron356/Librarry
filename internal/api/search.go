@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cameron356/librarry/internal/lending"
 	"github.com/Cameron356/librarry/internal/search"
 )
 
@@ -364,6 +365,17 @@ func (s *Server) handleInteractiveSearch(w http.ResponseWriter, r *http.Request)
 		"query":   query,
 		"results": grouped,
 	}
+	// Lending chain results (no borrow): interactive search shows holdings.
+	lendingItems := []lending.Holding{}
+	lendingErrs := []string{}
+	if chain, cerr := lending.BuildChainInteractive(r.Context(), s.lendingEnv()); cerr == nil {
+		if hits, errs := chain.Search(r.Context(), lending.Query{Title: query, Author: author, Limit: 10}); len(hits) > 0 || len(errs) > 0 {
+			lendingItems = append(lendingItems, hits...)
+			lendingErrs = append(lendingErrs, errs...)
+		}
+	}
+	lendingPayload := map[string]any{"items": lendingItems, "errors": lendingErrs}
+	resp["lending"] = lendingPayload
 	if body.BookID != nil {
 		resp["book_id"] = *body.BookID
 	}

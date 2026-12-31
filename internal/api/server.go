@@ -17,6 +17,8 @@ import (
 	"github.com/Cameron356/librarry/internal/crypto"
 	"github.com/Cameron356/librarry/internal/health"
 	"github.com/Cameron356/librarry/internal/jobs"
+	"github.com/Cameron356/librarry/internal/lending"
+	_ "github.com/Cameron356/librarry/internal/lending/install"
 	"github.com/Cameron356/librarry/internal/store"
 )
 
@@ -43,6 +45,8 @@ type Server struct {
 	ConfigPath string
 	// HTTPClient overrides external lookups/tests.
 	HTTPClient *http.Client
+	// Lending overrides POST /credential/{id}/test behaviour (tests).
+	Lending lending.Tester
 }
 
 // Deps are the constructor arguments.
@@ -228,6 +232,20 @@ func (s *Server) mountAPI(r chi.Router) {
 
 		// Source
 		r.Get("/sources", s.handleSources)
+
+		// Loans / holds / lending
+		r.Get("/loans", s.handleListLoans)
+		r.Get("/loans/quota", s.handleLoansQuota)
+		r.Get("/loans/{id}", s.handleGetLoan)
+		r.Delete("/loans/{id}", s.adminWrapped(s.handleDeleteLoan))
+		r.Post("/loans/{id}/return", s.adminWrapped(s.handleReturnLoan))
+		r.Post("/loans/{id}/renew", s.adminWrapped(s.handleRenewLoan))
+		r.Post("/loans/{id}/download", s.adminWrapped(s.handleDownloadLoan))
+		r.Get("/holds", s.handleListHolds)
+		r.Post("/holds", s.adminWrapped(s.handleCreateHold))
+		r.Delete("/holds/{id}", s.adminWrapped(s.handleDeleteHold))
+		r.Post("/holds/{id}/borrow", s.adminWrapped(s.handleBorrowHold))
+		r.Get("/lending/libraries", s.adminWrapped(s.handleLendingLibraries))
 
 		// Notifications (event log + channel settings)
 		r.Get("/notifications", s.handleListNotifications)

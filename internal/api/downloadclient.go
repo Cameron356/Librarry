@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cameron356/librarry/internal/crypto"
 	"github.com/Cameron356/librarry/internal/downloadclients"
+	"github.com/Cameron356/librarry/internal/lending"
 	"github.com/Cameron356/librarry/internal/store"
 )
 
@@ -372,18 +372,10 @@ func (s *Server) testDC(ctx context.Context, c *store.DownloadClient) map[string
 
 // ---- credentials ----
 
-var credentialKinds = []string{
-	"libby_card", "hoopla_card", "ia_account", "zlib_account", "zlib_phone",
-	"libgen", "hardcover_token", "kavita_api", "owned",
-}
+var credentialKinds = lending.Kinds
 
 func validCredentialKind(k string) bool {
-	for _, x := range credentialKinds {
-		if x == k {
-			return true
-		}
-	}
-	return false
+	return lending.ValidKind(k)
 }
 
 func (s *Server) credentialJSON(c *store.Credential) map[string]any {
@@ -427,51 +419,6 @@ type credentialBody struct {
 	Secret   json.RawMessage `json:"secret"`
 	Priority *int            `json:"priority"`
 	Enabled  *bool           `json:"enabled"`
-}
-
-func (s *Server) applyCredentialSecret(c *store.Credential, raw json.RawMessage) error {
-	if raw == nil {
-		return nil // omitted: keep stored secret
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "null" {
-		c.SecretEnc = nil
-		c.SecretFields = "[]"
-		c.SecretMask = ""
-		return nil
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("secret must be an object or null")
-	}
-	if len(m) == 0 {
-		return nil // empty object keeps stored secret
-	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	// stable order
-	for i := 0; i < len(keys); i++ {
-		for j := i + 1; j < len(keys); j++ {
-			if keys[j] < keys[i] {
-				keys[i], keys[j] = keys[j], keys[i]
-			}
-		}
-	}
-	if s.Box == nil {
-		return fmt.Errorf("secret key unavailable")
-	}
-	blob, err := s.Box.EncryptJSON(m)
-	if err != nil {
-		return err
-	}
-	c.SecretEnc = blob
-	fieldsJSON, _ := json.Marshal(keys)
-	c.SecretFields = string(fieldsJSON)
-	first := fmt.Sprintf("%v", m[keys[0]])
-	c.SecretMask = maskSecret(first)
-	return nil
 }
 
 func (s *Server) handleListCredentials(w http.ResponseWriter, r *http.Request) {
@@ -520,21 +467,31 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "label is required", map[string]any{"field": "label"})
 		return
 	}
-	c := &store.Credential{Kind: *body.Kind, Label: strings.TrimSpace(*body.Label), Priority: 100, Enabled: true}
+	kind := *body.Kind
+	settings := map[string]any{}
 	if body.Settings != nil {
-		raw, _ := json.Marshal(body.Settings)
-		c.Settings = string(raw)
-	} else {
-		c.Settings = "{}"
+		settings = body.Settings
 	}
+	parsed := parseSecretRaw(body.Secret)
+	if parsed.err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", parsed.err.Error(), map[string]any{"field": "secret"})
+		return
+	}
+	secrets := mergeSecrets(map[string]any{}, parsed, false)
+	c := &store.Credential{Kind: kind, Label: strings.TrimSpace(*body.Label), Priority: 100, Enabled: true, Settings: "{}"}
 	if body.Priority != nil {
 		c.Priority = *body.Priority
 	}
 	if body.Enabled != nil {
 		c.Enabled = *body.Enabled
 	}
-	if err := s.applyCredentialSecret(c, body.Secret); err != nil {
-		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", err.Error(), map[string]any{"field": "secret"})
+	fieldErrs, verr := s.validateAndWrite(c, kind, settings, secrets, nil, true)
+	if verr != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", verr.Error(), map[string]any{"field": "secret"})
+		return
+	}
+	if len(fieldErrs) > 0 {
+		writeFieldErrors(w, r, fieldErrs)
 		return
 	}
 	// (kind,label) clash check.
@@ -579,12 +536,14 @@ func (s *Server) updateCredential(w http.ResponseWriter, r *http.Request) {
 		s.badBody(w, r, err)
 		return
 	}
+	oldKind := c.Kind
+	newKind := c.Kind
 	if body.Kind != nil && *body.Kind != c.Kind {
 		if !validCredentialKind(*body.Kind) {
 			writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "unknown kind", map[string]any{"field": "kind"})
 			return
 		}
-		c.Kind = *body.Kind
+		newKind = *body.Kind
 	}
 	if body.Label != nil {
 		if strings.TrimSpace(*body.Label) == "" {
@@ -593,9 +552,22 @@ func (s *Server) updateCredential(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Label = strings.TrimSpace(*body.Label)
 	}
+	settings := s.storedSettings(c)
 	if body.Settings != nil {
-		raw, _ := json.Marshal(body.Settings)
-		c.Settings = string(raw)
+		settings = body.Settings
+	}
+	parsed := parseSecretRaw(body.Secret)
+	if parsed.err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", parsed.err.Error(), map[string]any{"field": "secret"})
+		return
+	}
+	existing := s.storedSecrets(c)
+	kindChanged := newKind != oldKind
+	secretChanged := parsed.present || kindChanged
+	secrets := mergeSecrets(existing, parsed, kindChanged)
+	var keepKeys []string
+	if !secretChanged {
+		keepKeys = existingSecretKeys(c)
 	}
 	if body.Priority != nil {
 		c.Priority = *body.Priority
@@ -603,8 +575,14 @@ func (s *Server) updateCredential(w http.ResponseWriter, r *http.Request) {
 	if body.Enabled != nil {
 		c.Enabled = *body.Enabled
 	}
-	if err := s.applyCredentialSecret(c, body.Secret); err != nil {
-		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", err.Error(), map[string]any{"field": "secret"})
+	c.Kind = newKind
+	fieldErrs, verr := s.validateAndWrite(c, newKind, settings, secrets, keepKeys, secretChanged)
+	if verr != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", verr.Error(), map[string]any{"field": "secret"})
+		return
+	}
+	if len(fieldErrs) > 0 {
+		writeFieldErrors(w, r, fieldErrs)
 		return
 	}
 	if err := s.DB.UpdateCredential(r.Context(), c); err != nil {
@@ -653,34 +631,7 @@ func (s *Server) decryptSecretMap(c *store.Credential) map[string]any {
 	return out
 }
 
-func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
-	id, ok := parsePathID(r, "id")
-	if !ok {
-		writeError(w, r, http.StatusBadRequest, "bad_request", "invalid credential id", nil)
-		return
-	}
-	c, err := s.DB.GetCredential(r.Context(), id)
-	if err != nil {
-		if isNotExist(err) {
-			writeError(w, r, http.StatusNotFound, "not_found", "credential not found", nil)
-			return
-		}
-		s.internalError(w, r, err)
-		return
-	}
-	start := time.Now()
-	res := s.testCredential(r.Context(), c)
-	status := "ok"
-	if !res["ok"].(bool) {
-		status = res["status"].(string)
-	}
-	msg := res["message"].(string)
-	_ = s.DB.SetCredentialTest(r.Context(), c.ID, status, msg, res["ok"].(bool))
-	res["elapsed_ms"] = time.Since(start).Milliseconds()
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) testCredential(ctx context.Context, c *store.Credential) map[string]any {
+func (s *Server) legacyTestCredentialInner(ctx context.Context, c *store.Credential) map[string]any {
 	client := &http.Client{Timeout: 8 * time.Second}
 	secrets := s.decryptSecretMap(c)
 	settings := map[string]any{}
@@ -766,122 +717,3 @@ func (s *Server) testCredential(ctx context.Context, c *store.Credential) map[st
 }
 
 // ---- sources registry ----
-
-func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
-	creds, _ := s.DB.ListCredentials(r.Context(), "")
-	firstEnabled := func(kind string) *int64 {
-		for i := range creds {
-			if creds[i].Kind == kind && creds[i].Enabled {
-				id := creds[i].ID
-				return &id
-			}
-		}
-		return nil
-	}
-	implemented := map[string]bool{"libgen": true, "hardcover_token": true, "kavita_api": true, "owned": true}
-	reasonFor := func(kind string) string {
-		if implemented[kind] {
-			return ""
-		}
-		return "adapter available from phase 3b"
-	}
-	usable := func(kind string) bool {
-		if !implemented[kind] {
-			return false
-		}
-		if kind == "libgen" || kind == "owned" {
-			return true
-		}
-		return firstEnabled(kind) != nil
-	}
-	credID := func(kind string) any {
-		if kind == "libgen" || kind == "owned" {
-			return nil
-		}
-		if id := firstEnabled(kind); id != nil {
-			return *id
-		}
-		return nil
-	}
-	items := []map[string]any{
-		{
-			"kind": "libby_card", "label": "Libby / OverDrive library card", "description": "Read public-library ebooks",
-			"fields": []map[string]any{
-				{"name": "library_key", "type": "text", "required": true, "secret": false, "help": "e.g. dod"},
-				{"name": "username", "type": "text", "required": true, "secret": false},
-				{"name": "pin", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"search", "borrow", "download"},
-		},
-		{
-			"kind": "hoopla_card", "label": "Hoopla library card", "description": "Borrow Hoopla ebooks",
-			"fields": []map[string]any{
-				{"name": "library_key", "type": "text", "required": true, "secret": false},
-				{"name": "username", "type": "text", "required": true, "secret": false},
-				{"name": "password", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"search", "borrow", "download"},
-		},
-		{
-			"kind": "ia_account", "label": "Internet Archive account", "description": "Borrow from archive.org",
-			"fields": []map[string]any{
-				{"name": "username", "type": "text", "required": true, "secret": false},
-				{"name": "password", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"search", "borrow", "download"},
-		},
-		{
-			"kind": "zlib_account", "label": "Z-Library account", "description": "Z-Library downloads",
-			"fields": []map[string]any{
-				{"name": "email", "type": "text", "required": true, "secret": false},
-				{"name": "password", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"search", "download"},
-		},
-		{
-			"kind": "zlib_phone", "label": "Z-Library via Android phone", "description": "Phone-driven Z-Library downloads",
-			"fields": []map[string]any{
-				{"name": "serial", "type": "text", "required": false, "secret": false},
-			},
-			"capabilities": []string{"search", "download"},
-		},
-		{
-			"kind": "libgen", "label": "Libgen", "description": "Built-in Library Genesis source",
-			"fields": []map[string]any{
-				{"name": "base_url", "type": "text", "required": false, "secret": false},
-			},
-			"capabilities": []string{"search", "download"},
-		},
-		{
-			"kind": "hardcover_token", "label": "Hardcover API token", "description": "Metadata enrichment via Hardcover",
-			"fields": []map[string]any{
-				{"name": "token", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"metadata"},
-		},
-		{
-			"kind": "kavita_api", "label": "Kavita API key", "description": "Kavita library integration",
-			"fields": []map[string]any{
-				{"name": "url", "type": "text", "required": false, "secret": false},
-				{"name": "api_key", "type": "password", "required": true, "secret": true},
-			},
-			"capabilities": []string{"verify"},
-		},
-		{
-			"kind": "owned", "label": "Owned / manual", "description": "Files you already own",
-			"fields":       []map[string]any{},
-			"capabilities": []string{"import"},
-		},
-	}
-	for _, it := range items {
-		kind := it["kind"].(string)
-		it["implemented"] = implemented[kind]
-		it["usable"] = usable(kind)
-		it["credential_id"] = credID(kind)
-		it["reason"] = reasonFor(kind)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-var _ = crypto.NewBox
-var _ = store.ErrNotExist

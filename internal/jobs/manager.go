@@ -89,6 +89,9 @@ func NewManager(deps Deps) *Manager {
 	m.handlers["HealthCheck"] = handleHealthCheck
 	m.handlers["QueueSync"] = handleQueueSync
 	m.handlers["NewReleases"] = handleNewReleases
+	m.handlers["LoanSync"] = handleLoanSync
+	m.handlers["ReturnDueLoans"] = handleReturnDueLoans
+	m.handlers["HoldSync"] = handleHoldSync
 	return m
 }
 

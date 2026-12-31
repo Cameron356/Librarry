@@ -575,6 +575,7 @@ func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 	if err != nil {
 		return nil, err
 	}
+	lendCounts := lendingPass(ctx, j, d, l, series, lendingPassOptions{Grab: grab, Limit: limit, Query: query})
 	res, err := scanSeriesWithEngine(ctx, j, d, l, series, engineScanOptions{
 		Grab: grab, Limit: limit, Query: query, MaxPerSeries: 3,
 	})
@@ -589,6 +590,7 @@ func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 		"errors":         res.Errors,
 		"indexers_used":  res.IndexersUsed,
 		"blocklisted":    res.Blocklisted,
+		"lending":        lendCounts.mapValue(),
 	}, nil
 }
 
@@ -608,6 +610,7 @@ func handleRSSSync(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, 
 	if err != nil {
 		return nil, err
 	}
+	lendCounts := lendingPass(ctx, j, d, l, series, lendingPassOptions{Grab: grab, NewOnly: true, Limit: limit, Query: query})
 	res, err := scanSeriesWithEngine(ctx, j, d, l, series, engineScanOptions{
 		Grab: grab, Limit: limit, NewOnly: true, Query: query, MaxPerSeries: 3,
 	})
@@ -624,6 +627,7 @@ func handleRSSSync(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, 
 		"blocklisted":    res.Blocklisted,
 		"indexer_errors": res.IndexerErrors,
 		"grabbed":        res.Grabbed,
+		"lending":        lendCounts.mapValue(),
 	}, nil
 }
 

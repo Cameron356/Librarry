@@ -271,6 +271,40 @@ func Run(ctx context.Context, o Options) *Result {
 		add(c)
 	}
 
+	// lending (optional): credentials whose last login failed surface as a
+	// warning until re-tested or patched.
+	if o.DB != nil {
+		start := time.Now()
+		c := Check{Name: "lending", Required: false, Status: "ok", Message: "ok"}
+		rows, err := o.DB.QueryContext(ctx,
+			`SELECT kind, label, status, status_message FROM credentials
+			 WHERE status IN ('login_failed','quota_exhausted') AND enabled = 1
+			 ORDER BY priority ASC, id ASC`)
+		if err != nil {
+			c.Status, c.Message = "ok", "no lending credentials"
+		} else {
+			issues := []string{}
+			for rows.Next() {
+				var kind, label, status, msg string
+				if err := rows.Scan(&kind, &label, &status, &msg); err != nil {
+					continue
+				}
+				if status == "login_failed" {
+					issues = append(issues, fmt.Sprintf("%s %q: login_failed", kind, label))
+				}
+			}
+			rows.Close()
+			if len(issues) > 0 {
+				c.Status = "warning"
+				c.Message = strings.Join(issues, "; ")
+			} else {
+				c.Message = "no failed lending logins"
+			}
+		}
+		c.ElapsedMs = time.Since(start).Milliseconds()
+		add(c)
+	}
+
 	res.compute()
 	return res
 }

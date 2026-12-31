@@ -688,14 +688,18 @@ func TestSettingsConfigIndexerCredentialSources(t *testing.T) {
 	if resp.StatusCode != 200 || decodeMap(t, raw)["secret_set"] != true {
 		t.Fatalf("patch credential keep secret status=%d body=%s", resp.StatusCode, raw)
 	}
+	// Clearing a required secret is rejected by schema validation.
 	resp, raw = e.do(t, "PATCH", "/api/v1/credential/"+itoa(credID), map[string]any{"secret": nil}, e.admin())
-	if resp.StatusCode != 200 || decodeMap(t, raw)["secret_set"] != false {
+	if resp.StatusCode != 422 {
 		t.Fatalf("patch credential clear secret status=%d body=%s", resp.StatusCode, raw)
 	}
 	// Unsupported credential test returns 200 with status unsupported.
-	resp, raw = e.do(t, "POST", "/api/v1/credential", map[string]any{"kind": "libby_card", "label": "DoD MWR"}, e.admin())
+	resp, raw = e.do(t, "POST", "/api/v1/credential", map[string]any{
+		"kind": "hoopla_card", "label": "Hoopla card",
+		"secret": map[string]any{"username": "hoopla@example.com", "password": "pw1234"},
+	}, e.admin())
 	if resp.StatusCode != 201 {
-		t.Fatalf("create libby cred status=%d body=%s", resp.StatusCode, raw)
+		t.Fatalf("create hoopla cred status=%d body=%s", resp.StatusCode, raw)
 	}
 	libbyID := int64(decodeMap(t, raw)["id"].(float64))
 	resp, raw = e.do(t, "POST", "/api/v1/credential/"+itoa(libbyID)+"/test", nil, e.admin())
@@ -720,7 +724,7 @@ func TestSettingsConfigIndexerCredentialSources(t *testing.T) {
 		m := it.(map[string]any)
 		byKind[m["kind"].(string)] = m
 	}
-	if byKind["libgen"]["usable"] != true || byKind["libby_card"]["implemented"] != false {
+	if byKind["libgen"]["usable"] != true || byKind["libby_card"]["implemented"] != true || byKind["hoopla_card"]["implemented"] != false {
 		t.Fatalf("sources flags wrong: %v", byKind)
 	}
 	// Download client create masks secrets; builtin test ok.
