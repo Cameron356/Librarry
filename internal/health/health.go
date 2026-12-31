@@ -228,7 +228,7 @@ func Run(ctx context.Context, o Options) *Result {
 		} else {
 			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			req, _ := http.NewRequestWithContext(reqCtx, "GET",
-				strings.TrimRight(o.Cfg.KavitaURL, "/")+"/api/System/Info", nil)
+				strings.TrimRight(o.Cfg.KavitaURL, "/")+"/api/health", nil)
 			if o.Cfg.KavitaAPIKey != "" {
 				req.Header.Set("x-api-key", o.Cfg.KavitaAPIKey)
 			}
