@@ -24,6 +24,7 @@ var JobDefs = []JobDef{
 	{"Backup", 15 * time.Minute, 24 * time.Hour},
 	{"RSSSync", time.Hour, 14 * 24 * time.Hour},
 	{"SearchMissing", 2 * time.Hour, 7 * 24 * time.Hour},
+	{"NewReleases", 3 * time.Hour, 6 * time.Hour},
 }
 
 // ComputeNext returns when a job is next due.

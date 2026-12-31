@@ -165,6 +165,14 @@ var knownSettings = map[string]bool{
 	"queue.client_grace_seconds":           true,
 	"queue.stall_timeout_minutes":          true,
 	"blocklist.auto_on_verify_failure":     true,
+	// Phase 5 settings
+	"scheduler.NewReleases.interval_seconds": true,
+	"notifications.enabled":                  true,
+	"notifications.webhook_url":              true,
+	"notifications.on_grab":                  true,
+	"notifications.on_import":                true,
+	"notifications.on_failure":               true,
+	"notifications.on_health":                true,
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -262,6 +270,11 @@ func (s *Server) configResponse() map[string]any {
 		},
 		"zlib_phone": map[string]any{"enabled": c.ZlibEnabled, "serial": c.ZlibSerial},
 		"database":   map[string]any{"path": c.DatabasePath},
+		"hardcover": map[string]any{
+			"api_url":    c.HardcoverAPIURL,
+			"token_path": c.HardcoverTokenPath,
+			"token":      maskAlways(c.HardcoverToken),
+		},
 		"api": map[string]any{
 			"listen": c.API.Listen, "base_path": c.API.BasePath,
 			"public_url": c.API.PublicURL, "api_key": maskAlways(c.API.APIKey),
@@ -294,7 +307,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	knownTop := map[string]bool{
 		"general": true, "libgen": true, "ssh": true, "zlib_phone": true,
-		"database": true, "api": true, "auth": true, "scheduler": true,
+		"database": true, "api": true, "auth": true, "scheduler": true, "hardcover": true,
 	}
 	for k := range body {
 		if !knownTop[k] {
@@ -413,6 +426,18 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{"enabled", "tick"} {
 		if v, ok := getSec("scheduler")[k]; ok {
 			set("scheduler", k, v)
+		}
+	}
+	// hardcover
+	for _, k := range []string{"api_url", "token_path"} {
+		if v, ok := getSec("hardcover")[k]; ok {
+			set("hardcover", k, v)
+		}
+	}
+	if v, ok := getSec("hardcover")["token"]; ok {
+		str, _ := v.(string)
+		if !strings.HasPrefix(str, "••••") {
+			set("hardcover", "token", str)
 		}
 	}
 	// Write atomically (tmp + rename, 0600).

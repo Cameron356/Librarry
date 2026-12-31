@@ -48,7 +48,7 @@ func DefaultMaxAttempts(name string) int {
 	switch name {
 	case "RefreshSeries":
 		return 2
-	case "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "QueueSync":
+	case "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "QueueSync", "NewReleases":
 		return 3
 	case "Backup", "HealthCheck":
 		return 1
@@ -56,10 +56,10 @@ func DefaultMaxAttempts(name string) int {
 	return 1
 }
 
-// ValidJobName reports whether name is one of the 7 job types.
+// ValidJobName reports whether name is one of the job types.
 func ValidJobName(name string) bool {
 	switch name {
-	case "RefreshSeries", "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "Backup", "HealthCheck", "QueueSync":
+	case "RefreshSeries", "SearchMissing", "SearchSeries", "RSSSync", "ImportScan", "Backup", "HealthCheck", "QueueSync", "NewReleases":
 		return true
 	}
 	return false

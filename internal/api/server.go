@@ -159,9 +159,11 @@ func (s *Server) mountAPI(r chi.Router) {
 		r.Get("/series", s.handleListSeries)
 		r.Post("/series", s.adminWrapped(s.handleCreateSeries))
 		r.Get("/series/{id}", s.handleGetSeries)
+		r.Get("/series/{id}/releases", s.handleSeriesReleases)
 		r.Patch("/series/{id}", s.adminWrapped(s.handlePatchSeries))
 		r.Put("/series/{id}", s.adminWrapped(s.handlePutSeries))
 		r.Delete("/series/{id}", s.adminWrapped(s.handleDeleteSeries))
+		r.Get("/calendar", s.handleCalendar)
 
 		// Books
 		r.Get("/book", s.handleListBooks)
@@ -224,8 +226,13 @@ func (s *Server) mountAPI(r chi.Router) {
 		r.Delete("/credential/{id}", s.adminWrapped(s.handleDeleteCredential))
 		r.Post("/credential/{id}/test", s.adminWrapped(s.handleTestCredential))
 
-		// Sources
+		// Source
 		r.Get("/sources", s.handleSources)
+
+		// Notifications (event log + channel settings)
+		r.Get("/notifications", s.handleListNotifications)
+		r.Get("/notifications/settings", s.handleGetNotificationSettings)
+		r.With(s.adminOnly).Put("/notifications/settings", s.handlePutNotificationSettings)
 
 		// Commands (jobs)
 		r.Get("/command", s.handleListCommands)

@@ -596,7 +596,7 @@ func TestBackupHandlerAndPrune(t *testing.T) {
 	}
 	defer fresh.Close()
 	v, _ := fresh.UserVersion(ctx)
-	if v != 2 {
+	if v != 3 {
 		t.Fatalf("restored schema version=%d", v)
 	}
 	_, total, err := fresh.ListSeries(ctx, store.SeriesFilter{Limit: 10})

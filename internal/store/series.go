@@ -24,6 +24,8 @@ type Series struct {
 	Query              string   `json:"query"`
 	Status             string   `json:"status"`
 	MetaRef            string   `json:"meta_ref"`
+	HardcoverID        *int64   `json:"hardcover_id,omitempty"`
+	IsCompleted        bool     `json:"is_completed"`
 	LibraryRelpath     string   `json:"library_relpath"`
 	KavitaSeriesID     *int64   `json:"kavita_series_id,omitempty"`
 	KavitaLibraryID    *int64   `json:"kavita_library_id,omitempty"`
@@ -53,6 +55,7 @@ type SeriesFilter struct {
 const seriesSelect = `SELECT s.id, s.name, s.name_norm, s.author_id, s.author, s.monitored, s.last_num,
  s.match_tokens, s.query, s.status, s.meta_ref, s.library_relpath, s.kavita_series_id,
  s.kavita_library_id, s.kavita_volume_count, s.sources, s.last_refreshed_at, s.added_at, s.updated_at,
+ s.hardcover_id, s.is_completed,
  (SELECT COUNT(*) FROM books b WHERE b.series_id = s.id) AS book_count,
  (SELECT COUNT(*) FROM books b WHERE b.series_id = s.id AND EXISTS (SELECT 1 FROM files f WHERE f.book_id = b.id AND f.verified = 1)) AS owned_count,
  (SELECT COUNT(*) FROM books b WHERE b.series_id = s.id AND b.monitored = 1 AND b.status <> 'unmonitored' AND NOT EXISTS (SELECT 1 FROM files f WHERE f.book_id = b.id AND f.verified = 1)) AS missing_count
@@ -60,17 +63,19 @@ const seriesSelect = `SELECT s.id, s.name, s.name_norm, s.author_id, s.author, s
 
 func scanSeriesFull(row interface{ Scan(...any) error }) (*Series, error) {
 	var s Series
-	var authorID, lastNum, ksID, klID sql.NullInt64
+	var authorID, lastNum, ksID, klID, hcID sql.NullInt64
 	var lastRef sql.NullString
-	var monitored int
+	var monitored, isCompleted int
 	var sources string
 	if err := row.Scan(&s.ID, &s.Name, &s.NameNorm, &authorID, &s.Author, &monitored, &lastNum,
 		&s.MatchTokens, &s.Query, &s.Status, &s.MetaRef, &s.LibraryRelpath, &ksID, &klID,
-		&s.KavitaVolumeCount, &sources, &lastRef, &s.AddedAt, &s.UpdatedAt,
+		&s.KavitaVolumeCount, &sources, &lastRef, &s.AddedAt, &s.UpdatedAt, &hcID, &isCompleted,
 		&s.BookCount, &s.OwnedCount, &s.MissingCount); err != nil {
 		return nil, err
 	}
 	s.Monitored = monitored != 0
+	s.HardcoverID = nip(hcID)
+	s.IsCompleted = isCompleted != 0
 	s.AuthorID = nip(authorID)
 	s.LastNum = nip(lastNum)
 	s.KavitaSeriesID = nip(ksID)
@@ -236,12 +241,12 @@ func (d *DB) CreateSeries(ctx context.Context, s *Series) error {
 	res, err := d.ExecContext(ctx,
 		`INSERT INTO series(name, name_norm, author_id, author, monitored, last_num, match_tokens, query,
 		 status, meta_ref, library_relpath, kavita_series_id, kavita_library_id, kavita_volume_count,
-		 sources, last_refreshed_at, added_at, updated_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 sources, last_refreshed_at, added_at, updated_at, hardcover_id, is_completed)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		s.Name, s.NameNorm, npAny(s.AuthorID), s.Author, boolInt(s.Monitored), npAny(s.LastNum),
 		s.MatchTokens, s.Query, s.Status, s.MetaRef, s.LibraryRelpath, npAny(s.KavitaSeriesID),
 		npAny(s.KavitaLibraryID), s.KavitaVolumeCount, EncodeStrings(s.Sources),
-		spAny(s.LastRefreshedAt), now, now)
+		spAny(s.LastRefreshedAt), now, now, npAny(s.HardcoverID), boolInt(s.IsCompleted))
 	if err != nil {
 		return err
 	}
@@ -264,12 +269,13 @@ func (d *DB) UpdateSeries(ctx context.Context, s *Series) error {
 	_, err := d.ExecContext(ctx,
 		`UPDATE series SET name=?, name_norm=?, author_id=?, author=?, monitored=?, last_num=?,
 		 match_tokens=?, query=?, status=?, meta_ref=?, library_relpath=?, kavita_series_id=?,
-		 kavita_library_id=?, kavita_volume_count=?, sources=?, last_refreshed_at=?, updated_at=?
+		 kavita_library_id=?, kavita_volume_count=?, sources=?, last_refreshed_at=?, updated_at=?,
+		 hardcover_id=?, is_completed=?
 		 WHERE id=?`,
 		s.Name, s.NameNorm, npAny(s.AuthorID), s.Author, boolInt(s.Monitored), npAny(s.LastNum),
 		s.MatchTokens, s.Query, s.Status, s.MetaRef, s.LibraryRelpath, npAny(s.KavitaSeriesID),
 		npAny(s.KavitaLibraryID), s.KavitaVolumeCount, EncodeStrings(s.Sources),
-		spAny(s.LastRefreshedAt), now, s.ID)
+		spAny(s.LastRefreshedAt), now, npAny(s.HardcoverID), boolInt(s.IsCompleted), s.ID)
 	if err != nil {
 		return err
 	}

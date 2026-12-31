@@ -78,6 +78,11 @@ admin_password_file = ""
 [scheduler]
 enabled = true
 tick = "15s"
+
+[hardcover]
+# GraphQL metadata endpoint and optional token file (env HARDCOVER_TOKEN overrides)
+api_url = "https://api.hardcover.app/v1/graphql"
+token_path = "~/.config/librarry/hardcover.token"
 `
 
 // Settings mirrors book_acquire.config.Settings.
@@ -113,9 +118,19 @@ type Settings struct {
 	DatabasePath    string
 	ConfigPath      *string
 
+	HardcoverAPIURL    string
+	HardcoverTokenPath string
+	HardcoverToken     string
+
 	API       APIConfig
 	Auth      AuthConfig
 	Scheduler SchedulerConfig
+}
+
+// DefaultHardcoverTokenPath is the default Hardcover token file location.
+func DefaultHardcoverTokenPath() string {
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".config", "librarry", "hardcover.token")
 }
 
 // APIConfig is the [api] block.
@@ -410,6 +425,15 @@ func section(data map[string]any, key string) map[string]any {
 	return map[string]any{}
 }
 
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func pick(envKey string, cfgVal any, def string) string {
 	if ev := os.Getenv(envKey); ev != "" {
 		return ev
@@ -618,6 +642,38 @@ func Load(configPath, homeArg, queueArg *string) (*Settings, error) {
 	if s.Scheduler.Tick <= 0 {
 		s.Scheduler.Tick = 15 * time.Second
 	}
+	// [hardcover]
+	hcCfg := section(data, "hardcover")
+	hcAPI := firstEnv("HARDCOVER_API_URL", "BOOK_ACQUIRE_HARDCOVER_API_URL")
+	if hcAPI == "" {
+		hcAPI = pick("", hcCfg["api_url"], "https://api.hardcover.app/v1/graphql")
+	}
+	if strings.TrimSpace(hcAPI) == "" {
+		hcAPI = "https://api.hardcover.app/v1/graphql"
+	}
+	hcTokPath := firstEnv("HARDCOVER_TOKEN_PATH", "BOOK_ACQUIRE_HARDCOVER_TOKEN_PATH")
+	if hcTokPath == "" {
+		hcTokPath = strVal(hcCfg["token_path"])
+	}
+	if hcTokPath == "" {
+		hcTokPath = DefaultHardcoverTokenPath()
+	} else {
+		hcTokPath = ExpandUser(hcTokPath)
+		if !filepath.IsAbs(hcTokPath) {
+			if resolvedCfg != "" {
+				hcTokPath = filepath.Join(cfgDir, hcTokPath)
+			} else {
+				hcTokPath = filepath.Join(h, hcTokPath)
+			}
+		}
+	}
+	hcToken := firstEnv("HARDCOVER_TOKEN", "BOOK_ACQUIRE_HARDCOVER_TOKEN")
+	if hcToken == "" {
+		hcToken = strVal(hcCfg["token"])
+	}
+	s.HardcoverAPIURL = hcAPI
+	s.HardcoverTokenPath = hcTokPath
+	s.HardcoverToken = strings.TrimSpace(hcToken)
 	if resolvedCfg != "" {
 		cp := resolvedCfg
 		s.ConfigPath = &cp
@@ -661,6 +717,9 @@ func GetSettings() *Settings {
 		ZlibADB:       "adb",
 		ZlibCDPModule: "phone_cdp",
 		DatabasePath:  filepath.Join(h, "librarry.db"),
+
+		HardcoverAPIURL:    "https://api.hardcover.app/v1/graphql",
+		HardcoverTokenPath: DefaultHardcoverTokenPath(),
 		API: APIConfig{
 			Listen:        "127.0.0.1:8787",
 			ReadTimeout:   30 * time.Second,

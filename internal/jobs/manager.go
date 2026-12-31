@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -31,6 +32,8 @@ type Deps struct {
 	GrabEnv *grab.Env
 	// EnqueueQueueSync enqueues a deduped QueueSync job after a grab.
 	EnqueueQueueSync func(ctx context.Context)
+	// HTTPClient overrides notification/webhook HTTP calls (tests).
+	HTTPClient *http.Client
 	// Now overrides time.Now for tests.
 	Now func() time.Time
 }
@@ -85,6 +88,7 @@ func NewManager(deps Deps) *Manager {
 	m.handlers["Backup"] = handleBackup
 	m.handlers["HealthCheck"] = handleHealthCheck
 	m.handlers["QueueSync"] = handleQueueSync
+	m.handlers["NewReleases"] = handleNewReleases
 	return m
 }
 

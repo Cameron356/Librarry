@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,13 @@ type engineScanStats struct {
 	IndexerErrors int
 	Grabbed       int
 	IndexersUsed  []string
+}
+
+func queueStatusOf(qi *store.QueueItem) string {
+	if qi == nil {
+		return ""
+	}
+	return qi.Status
 }
 
 func seriesQueries(s *store.Series, override string) []string {
@@ -437,6 +445,9 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 					} else {
 						stats.Errors++
 						l.Logf("grab %s failed: %v", title, gerr)
+						dispatchNotify(ctx, d, "failure", s.Name+" #"+num,
+							fmt.Sprintf("grab failed for %s: %s", title, truncateStr(gerr.Error(), 180)),
+							map[string]any{"series": s.Name, "num": num, "title": title, "reason": gerr.Error()})
 					}
 					continue
 				}
@@ -444,8 +455,19 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 					continue
 				}
 				stats.Grabbed++
+				dispatchNotify(ctx, d, "grab", s.Name+" #"+num,
+					fmt.Sprintf("grabbed %s (%s #%s)", title, s.Name, num),
+					map[string]any{"series": s.Name, "num": num, "title": title, "source": rel.Indexer,
+						"status": queueStatusOf(gi)})
 				if gi != nil && gi.Status == "completed" {
 					stats.Imported++
+					dispatchNotify(ctx, d, "import", s.Name+" #"+num,
+						fmt.Sprintf("imported %s (%s #%s)", title, s.Name, num),
+						map[string]any{"series": s.Name, "num": num, "title": title, "library_path": gi.LibraryPath})
+				} else if gi != nil && gi.Status == "failed" {
+					dispatchNotify(ctx, d, "failure", s.Name+" #"+num,
+						fmt.Sprintf("import failed for %s: %s", title, truncateStr(gi.Reason, 180)),
+						map[string]any{"series": s.Name, "num": num, "title": title, "reason": gi.Reason})
 				}
 				if opts.NewOnly && s.ID > 0 {
 					n := int64(nextNum + ci)

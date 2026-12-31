@@ -81,42 +81,6 @@ func sshBackend(cfg *config.Settings) bool {
 	return b != "" && b != "local"
 }
 
-// ---- RefreshSeries ----
-
-func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) (any, error) {
-	now := store.Now()
-	var series []store.Series
-	if j.SeriesID != nil {
-		s, err := d.DB.GetSeries(ctx, *j.SeriesID)
-		if err != nil {
-			return nil, fmt.Errorf("series %d: %w", *j.SeriesID, err)
-		}
-		series = append(series, *s)
-	} else {
-		list, _, err := d.DB.ListSeries(ctx, store.SeriesFilter{Limit: 100000})
-		if err != nil {
-			return nil, err
-		}
-		series = list
-	}
-	refreshed := 0
-	for i := range series {
-		s := series[i]
-		t := now
-		s.LastRefreshedAt = &t
-		if err := d.DB.UpdateSeries(ctx, &s); err != nil {
-			return nil, err
-		}
-		refreshed++
-	}
-	l.Logf("refreshed %d series (provider none)", refreshed)
-	return map[string]any{
-		"series_refreshed": refreshed,
-		"books_added":      0,
-		"provider":         "none",
-	}, nil
-}
-
 // ---- SearchMissing / SearchSeries / RSSSync ----
 
 func resolveSeriesScope(ctx context.Context, d *Deps, j *store.Job) ([]store.Series, error) {
@@ -889,14 +853,11 @@ func handleHealthCheck(ctx context.Context, j *store.Job, d *Deps, l *Logger) (a
 	if n, serr := d.DB.SweepExpiredSessions(ctx); serr == nil && n > 0 {
 		l.Logf("swept %d expired sessions", n)
 	}
-	// No-op notification sender: only on status change and only when rows exist.
+	// Real minimal notification channel on health status change.
 	if prevStatus != res.Status {
-		notifs, _ := d.DB.ListNotifications(ctx)
-		for _, n := range notifs {
-			if n.Enabled && n.OnHealth {
-				l.Logf("notification %q (%s) on_health: status=%s (phase 2 sender is a no-op)", n.Name, n.Kind, res.Status)
-			}
-		}
+		dispatchNotify(ctx, d, "health", "Health status: "+res.Status,
+			fmt.Sprintf("health status changed from %q to %q", prevStatus, res.Status),
+			map[string]any{"status": res.Status, "previous": prevStatus})
 	}
 	l.Logf("health status=%s checks=%d", res.Status, len(res.Checks))
 	return map[string]any{
