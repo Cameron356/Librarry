@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Cameron356/librarry/internal/config"
+	"github.com/Cameron356/librarry/internal/lending/browser"
 	"github.com/Cameron356/librarry/internal/remote"
 )
 
@@ -41,6 +42,11 @@ func RunDoctor(s *config.Settings, network bool) []Check {
 		add("PASS", "config", "no book-acquire.toml found; using defaults/env (local mode)")
 	}
 	add("PASS", "backend", s.Backend)
+	if ok, detail := browser.DriverInfo(""); ok {
+		add("PASS", "browser", detail+" (run `librarry browser-check` to launch-test)")
+	} else {
+		add("WARN", "browser", detail)
+	}
 	if err := s.Ensure(); err != nil {
 		add("FAIL", "home", fmt.Sprintf("%s: %v", s.Home, err))
 	} else {

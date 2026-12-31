@@ -1,8 +1,7 @@
-// Package browser defines the headless-browser fallback for Libby card
-// sign-in and ACSM fulfilment. The production driver (rod + Chromium) is a
-// follow-on; this pass ships the documented interface plus a stub driver that
-// reports ErrBrowserUnavailable, so the HTTP path and the fallback contract can
-// be exercised with an injected fake in tests.
+// Package browser implements the headless-browser fallback for Libby card
+// sign-in and ACSM fulfilment (docs/PHASE3B-SPEC.md §2.3/§2.8). The production
+// driver is Playwright (chromium via playwright-go); Stub stays for tests and
+// for the disabled/missing-browser path.
 package browser
 
 import (
@@ -12,12 +11,14 @@ import (
 	"github.com/Cameron356/librarry/internal/lending"
 )
 
-// ErrBrowserUnavailable is returned when no headless browser is available.
+// ErrBrowserUnavailable is returned when no headless browser is available
+// (disabled, or the Playwright driver/browser is not installed). Callers get a
+// clean login_failed fallback error instead of a crash.
 var ErrBrowserUnavailable = errors.New("lending browser fallback unavailable (headless driver not installed)")
 
-// Stub is the default Browser: it never launches a browser and reports
-// ErrBrowserUnavailable. Production wiring for rod lives behind the same
-// lending.Browser interface.
+// Stub is the fallback Browser: it never launches a browser and reports
+// ErrBrowserUnavailable. It is used when lending.browser_enabled is false or
+// as an injected fake in tests.
 type Stub struct {
 	// Enabled mirrors lending.browser_enabled.
 	Enabled bool
@@ -47,7 +48,17 @@ func (s *Stub) DownloadLibbyACSM(ctx context.Context, sess *lending.Session, tit
 	return nil, ErrBrowserUnavailable
 }
 
-// New returns the stub configured from settings values.
-func New(enabled bool, binary, profileDir string, headless bool, timeoutSeconds int) *Stub {
+// New returns the browser configured from settings values: the real Playwright
+// driver when enabled, otherwise the stub. Both implement lending.Browser.
+func New(enabled bool, binary, profileDir string, headless bool, timeoutSeconds int) lending.Browser {
+	if !enabled {
+		return &Stub{Enabled: false, Binary: binary, ProfileDir: profileDir, Headless: headless, TimeoutSeconds: timeoutSeconds}
+	}
+	return NewDriver(binary, profileDir, headless, timeoutSeconds)
+}
+
+// NewStub returns the stub configured from settings values (used by tests and
+// the disabled path).
+func NewStub(enabled bool, binary, profileDir string, headless bool, timeoutSeconds int) *Stub {
 	return &Stub{Enabled: enabled, Binary: binary, ProfileDir: profileDir, Headless: headless, TimeoutSeconds: timeoutSeconds}
 }

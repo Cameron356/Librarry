@@ -69,3 +69,14 @@ token_path = "/config/hardcover.token"
 # enabled = false
 # adb_path = "adb"
 # serial = ""
+
+# Runtime settings live in the DB `settings` table (GET/PUT /api/v1/system/settings),
+# not in this TOML. Libby headless-browser fallback defaults (Playwright chromium,
+# baked into the Docker image under /ms-playwright):
+#   lending.browser_enabled         = true
+#   lending.browser_binary          = ""      # explicit chromium executablePath
+#   lending.browser_profile_dir     = ""      # default <home>/browser/libby-<credID>
+#   lending.browser_headless        = true
+#   lending.browser_timeout_seconds = 90
+# Smoke-test the image with: docker run --rm --entrypoint /usr/local/bin/librarry \
+#   librarry:latest browser-check

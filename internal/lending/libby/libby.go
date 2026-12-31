@@ -546,19 +546,27 @@ func (p *Provider) link(ctx context.Context) (*linkResult, error) {
 	return nil, fmt.Errorf("libby auth/link HTTP %d", lstatus)
 }
 
+// browserProfileDir returns <profile base>/libby-<credID> (0700 created by the
+// driver on launch).
+func (p *Provider) browserProfileDir() string {
+	profile := ""
+	if p.env != nil && p.env.DB != nil {
+		profile = p.env.DB.SettingString(context.Background(), "lending.browser_profile_dir", "")
+	}
+	if profile == "" && p.env != nil && p.env.Cfg != nil {
+		profile = p.env.Cfg.Home
+	}
+	if profile == "" {
+		profile = os.TempDir()
+	}
+	return filepath.Join(profile, fmt.Sprintf("libby-%d", p.cred.ID))
+}
+
 func (p *Provider) browserAcquire(ctx context.Context, meta *libMeta) (*linkResult, error) {
 	if p.env == nil || p.env.Browser == nil {
 		return nil, errors.New("browser fallback unavailable")
 	}
-	profile := ""
-	if p.env.DB != nil {
-		profile = p.env.DB.SettingString(context.Background(), "lending.browser_profile_dir", "")
-	}
-	if profile == "" && p.env.Cfg != nil {
-		profile = filepath.Join(p.env.Cfg.Home, "browser", fmt.Sprintf("libby-%d", p.cred.ID))
-	} else if profile != "" {
-		profile = filepath.Join(profile, fmt.Sprintf("libby-%d", p.cred.ID))
-	}
+	profile := p.browserProfileDir()
 	key := p.libraryKey()
 	if meta != nil && meta.Key != "" {
 		key = meta.Key
@@ -587,6 +595,26 @@ func (p *Provider) browserAcquire(ctx context.Context, meta *libMeta) (*linkResu
 	p.mu.Unlock()
 	p.saveSession(ctx)
 	snap, _ := p.syncSnapshot(ctx)
+	if p.cardIDNow() == "" && snap != nil && len(snap.Cards) > 0 {
+		pick := ""
+		for _, c := range snap.Cards {
+			if sess.WebsiteID > 0 && (c.WebsiteID == sess.WebsiteID || c.WebsiteID2 == sess.WebsiteID) {
+				pick = c.ID
+				break
+			}
+		}
+		if pick == "" {
+			pick = snap.Cards[0].ID
+		}
+		if pick != "" {
+			p.mu.Lock()
+			if p.cardID == "" {
+				p.cardID = pick
+			}
+			p.mu.Unlock()
+			p.saveSession(ctx)
+		}
+	}
 	return &linkResult{Library: meta, ILS: p.cred.Setting("ils"), Browser: true, Snapshot: snap}, nil
 }
 
@@ -1279,9 +1307,15 @@ func (p *Provider) Download(ctx context.Context, l *lending.Loan, opts lending.D
 		sess.WebsiteID = p.lib.WebsiteID
 	}
 	p.mu.Unlock()
-	acsm, berr := p.env.Browser.DownloadLibbyACSM(ctx, sess, titleID)
+	var acsm []byte
+	var berr error
+	if cb, ok := p.env.Browser.(lending.LibbyCredBrowser); ok {
+		acsm, berr = cb.DownloadLibbyACSMCred(ctx, sess, titleID, p.cred, p.browserProfileDir())
+	} else {
+		acsm, berr = p.env.Browser.DownloadLibbyACSM(ctx, sess, titleID)
+	}
 	if berr != nil {
-		return nil, fmt.Errorf("browser fallback failed: %v (%s)", berr, lending.Scrub(p.cred, string(raw)))
+		return nil, fmt.Errorf("browser fallback failed: %s (%s)", lending.Scrub(p.cred, berr.Error()), lending.Scrub(p.cred, string(raw)))
 	}
 	if len(acsm) == 0 {
 		return nil, errors.New("browser fallback returned no acsm")

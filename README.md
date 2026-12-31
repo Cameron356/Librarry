@@ -14,9 +14,11 @@ lending, Hardcover monitoring/notifications, embedded UI) and phase 7 packaging
 / arr fit. The CLI is a drop-in replacement for `book-acquire` (same
 subcommands, flags, config keys/env overrides, JSON shapes and exit codes); the
 service commands are additive: `serve`, `db-import`, `db-migrate`, `db-info`,
-`user`, `apikey`, `config`, `backup`, `restore`. The optional live phone/z-lib
-source stays off by default (live adb/CDP downloads need a Go CDP plugin and
-report a clean failure).
+`user`, `apikey`, `config`, `backup`, `restore`, `browser-check`,
+`browser-install`. The optional live phone/z-lib source stays off by default
+(live adb/CDP downloads need a Go CDP plugin and report a clean failure). The
+Libby card browser fallback uses Playwright headless Chromium (playwright-go);
+see "Headless browser (Libby fallback)" below.
 
 ---
 
@@ -68,13 +70,23 @@ curl http://127.0.0.1:8787/api/v1/system/health
 ```
 
 The image is multi-stage: Go 1.27 builds a static binary (CGO off, pure-Go
-SQLite) with the embedded UI; the runtime is `alpine:3.22` with
-`ca-certificates`, `tzdata`, and busybox `wget` for the container healthcheck.
-It runs as non-root uid/gid `10001:10001` (`librarry`), exposes `8787`, with
-volumes `/config` (DB, `secret.key`, `backups/`, optional config), `/books`
-(local library) and `/downloads`. `ENTRYPOINT ["/usr/local/bin/librarry"]`,
-`CMD ["serve"]`; `HEALTHCHECK` calls the public
-`GET /api/v1/system/health`.
+SQLite) with the embedded UI; a separate `debian:bookworm-slim` stage runs
+`librarry browser-install` to bake the Playwright driver (bundled node +
+playwright-core) and chromium into `/ms-playwright`; the runtime is
+`debian:bookworm-slim` (Playwright needs glibc) with `ca-certificates`,
+`tzdata`, `openssh-client`, `wget` (healthcheck) and the chromium runtime
+libraries. It runs as non-root uid/gid `10001:10001` (`librarry`), exposes
+`8787`, with volumes `/config` (DB, `secret.key`, `backups/`, optional config),
+`/books` (local library), `/downloads`, and the read-only browser tree at
+`/ms-playwright`. `ENTRYPOINT ["/usr/local/bin/librarry"]`, `CMD ["serve"]`;
+`HEALTHCHECK` calls the public `GET /api/v1/system/health`. The Playwright
+chromium raises the image from ~90 MB (alpine) to roughly **1.0 GB**
+uncompressed; smoke-test the browser with:
+
+```bash
+docker run --rm --entrypoint /usr/local/bin/librarry librarry:latest browser-check
+# OK chromium 156.0.8078.4
+```
 
 The image works with no config file at all using these default env vars:
 
@@ -86,6 +98,8 @@ The image works with no config file at all using these default env vars:
 | `BOOK_ACQUIRE_LIBRARY_DIR` | `/books` | local library directory |
 | `LIBRARRY_API_KEY` | unset | bootstrap admin API key (recommended) |
 | `BOOK_ACQUIRE_CONFIG` | unset | optional config path, e.g. `/config/librarry.toml` |
+| `PLAYWRIGHT_DRIVER_PATH` | `/ms-playwright/driver` | Playwright driver (node + CLI) baked into the image |
+| `PLAYWRIGHT_BROWSERS_PATH` | `/ms-playwright/browsers` | Playwright chromium browser baked into the image |
 
 Host bind mounts must be writable by uid `10001`
 (`mkdir -p books downloads && sudo chown -R 10001:10001 books downloads`), or
@@ -250,6 +264,43 @@ The response is RSS 2.0 with `torznab:attr` entries (`category`, `size`,
 
 ---
 
+## Headless browser (Libby fallback)
+
+The Libby provider normally uses the HTTP chip API. When card sign-in is
+refused/challenged (captcha, External SSO form) or ACSM fulfilment answers
+`403 missing_chip`, `internal/lending/browser` drives libbyapp.com with
+Playwright headless Chromium (`github.com/mxschmitt/playwright-go v0.6401.0`,
+the current release of the playwright-community project; its module path is
+`mxschmitt`, v1.64.1 Playwright driver).
+
+- Flow: persistent profile `<lending.browser_profile_dir>/libby-<credID>` (0700,
+  default `<home>/browser/libby-<credID>`) → `https://libbyapp.com/library/{key}`
+  → "Sign In With My Card" → card number + PIN → Next → Sign In → Skip Kindle;
+  or shelf → loan tile → "Read With…" → "Other Options…" → "EPUB". An injected
+  XHR hook records requests in `window.__dl`; the driver extracts
+  `fulfill.href`, closes the browser, and fetches the signed single-use `.acsm`
+  URL with plain HTTP.
+- Aborts with a clean `login_failed` error (and `user_action_required`) on
+  captcha/challenge markers (hCaptcha, reCAPTCHA, Cloudflare) or an off-host
+  redirect. Card numbers/PINs are scrubbed from every error; failure screenshots
+  are saved to `<profile base>/diagnostics/libby-<credID>-<timestamp>.png`
+  (0600, no DOM dumps).
+- Settings (DB runtime settings, defaults): `lending.browser_enabled=true`,
+  `lending.browser_binary=""` (explicit chromium executable; empty uses
+  Playwright's bundled chromium), `lending.browser_profile_dir=""`,
+  `lending.browser_headless=true`, `lending.browser_timeout_seconds=90`. If the
+  driver/browser is missing or disabled the fallback returns a clean
+  `login_failed` error — it never crashes.
+- Commands: `librarry browser-install` downloads the Playwright driver + chromium
+  into `PLAYWRIGHT_DRIVER_PATH` / `PLAYWRIGHT_BROWSERS_PATH` (defaults
+  `~/.cache/ms-playwright-go/<ver>` and `~/.cache/ms-playwright`);
+  `librarry browser-check` launches headless chromium, opens a `data:` URL and
+  prints `OK chromium <version>` (nonzero exit on failure). `librarry doctor`
+  reports driver/browser presence as a `browser` check. In the Docker image both
+  are preinstalled under `/ms-playwright`; see `docs/PHASE3B-BROWSER.md`.
+
+---
+
 ## Configuration reference
 
 Resolution: `--config FILE` → `$BOOK_ACQUIRE_CONFIG` → `./book-acquire.toml` →
@@ -292,7 +343,9 @@ scheduler intervals (`scheduler.<Job>.interval_seconds`), `search.grab_after_sea
 `import.preferred_format`, `import.min_pages`, `backup.keep`,
 `health.probe_cache_seconds`, `indexer.request_timeout_seconds`,
 `indexer.caps_cache_seconds`, `queue.max_retries`, notification toggles and
-lending/quota settings.
+lending/quota settings (`lending.browser_enabled`, `lending.browser_binary`,
+`lending.browser_profile_dir`, `lending.browser_headless`,
+`lending.browser_timeout_seconds`, `libby.*`, `loans.*`).
 
 ---
 

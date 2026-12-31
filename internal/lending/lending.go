@@ -301,13 +301,20 @@ func asBool(v any) bool {
 	return false
 }
 
-// Browser is the injectable headless-browser fallback (rod in production).
+// Browser is the injectable headless-browser fallback (Playwright in production).
 type Browser interface {
 	// AcquireLibby signs in to libbyapp.com with the card and returns a session.
 	AcquireLibby(ctx context.Context, key string, cred *Cred, profileDir string) (*Session, error)
 	// DownloadLibbyACSM runs the manual borrow/shelf/Read With/Other Options/EPUB
 	// flow and returns the fetched .acsm bytes.
 	DownloadLibbyACSM(ctx context.Context, sess *Session, titleID string) ([]byte, error)
+}
+
+// LibbyCredBrowser is an optional extension implemented by browser drivers that
+// can also sign in during DownloadLibbyACSM using the credential (needed when
+// the persistent profile has not been signed in to libbyapp.com yet).
+type LibbyCredBrowser interface {
+	DownloadLibbyACSMCred(ctx context.Context, sess *Session, titleID string, cred *Cred, profileDir string) ([]byte, error)
 }
 
 // ACSMRequest is one ACSM fulfilment request.
