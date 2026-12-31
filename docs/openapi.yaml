@@ -1,0 +1,3941 @@
+openapi: 3.1.0
+info:
+  title: Librarry API
+  version: 0.2.0
+  summary: Radarr-for-books HTTP API
+  description: |
+    Librarry monitors book series, searches indexers and lending sources, grabs releases,
+    downloads, verifies and imports them. This document covers the native /api/v1 API.
+
+    Authentication: send an API key as the `x-api-key` header (or `Authorization: Bearer <key>`),
+    or authenticate a browser session with the session cookie from `POST /api/v1/auth/login`.
+    Only `GET /api/v1/system/health` and `POST /api/v1/auth/login` are public.
+
+    Errors use a single envelope: `{"error": {"code", "message", "status", "details", "request_id"}}`.
+    Collections are paginated with `page`, `page_size` and a `total` count.
+
+    Secrets (indexer api_key, credential secrets, download client passwords) are always returned
+    masked (mask prefix + last 4 characters) and are never echoed in clear text.
+servers:
+  - url: http://127.0.0.1:8787
+    description: Local daemon (default listen address)
+security:
+  - apiKeyHeader: []
+  - bearerAuth: []
+  - cookieAuth: []
+tags:
+  - name: system
+    description: Health, status, settings and config
+  - name: series
+    description: Series monitoring
+  - name: books
+    description: Books and releases
+  - name: queue
+    description: Download queue, history and wanted lists
+  - name: search
+    description: Indexer and lending search, grabbing
+  - name: indexers
+    description: Indexer configuration and testing
+  - name: blocklist
+    description: Blocklisted releases
+  - name: downloadclients
+    description: Download client configuration and testing
+  - name: credentials
+    description: Lending and library credentials (secrets masked)
+  - name: lending
+    description: Sources, loans and holds
+  - name: notifications
+    description: Notification events and settings
+  - name: commands
+    description: Jobs and scheduler commands
+  - name: auth
+    description: Authentication, users and API keys
+
+paths:
+  /api/v1/system/health:
+    get:
+      tags: [system]
+      operationId: getSystemHealth
+      summary: Health check (public)
+      description: |
+        Public when unauthenticated: returns only `status` and `version`. When an API key or
+        session cookie is present the response also includes `checked_at` and `checks[]`.
+        Returns HTTP 503 with the same body shape when a required check fails.
+      security: []
+      responses:
+        '200':
+          description: Health summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: A required health check failed; the body still carries the health report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /api/v1/system/status:
+    get:
+      tags: [system]
+      operationId: getSystemStatus
+      summary: Daemon status and counts
+      description: Version/build info, uptime, database details, row counts, scheduler, auth mode and health summary.
+      responses:
+        '200':
+          description: Status object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/system/settings:
+    get:
+      tags: [system]
+      operationId: getSettings
+      summary: List settings
+      description: Returns all stored key/value settings.
+      responses:
+        '200':
+          description: Settings list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [system]
+      operationId: putSettings
+      summary: Update settings (admin)
+      description: |
+        Accepts either an items array of key/value objects or a flat object of setting keys.
+        Unknown keys fail with 422 validation_failed. Returns the updated settings list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpdate'
+      responses:
+        '200':
+          description: Updated settings list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/config:
+    get:
+      tags: [system]
+      operationId: getConfig
+      summary: Effective config (secrets masked)
+      description: Returns the config file sections with secret values masked.
+      responses:
+        '200':
+          description: Config sections
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [system]
+      operationId: putConfig
+      summary: Write config sections to the config file (admin)
+      description: Merges the provided sections into the TOML config file and reports which fields need a restart.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Update result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated:
+                    type: boolean
+                  requires_restart:
+                    type: boolean
+                  restart_fields:
+                    type: array
+                    items:
+                      type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/system/backup:
+    get:
+      tags: [system]
+      operationId: listBackups
+      summary: List database backups (admin)
+      responses:
+        '200':
+          description: Backup files
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        path:
+                          type: string
+                        size_bytes:
+                          type: integer
+                        created_at:
+                          type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [system]
+      operationId: createBackup
+      summary: Enqueue a Backup job (admin)
+      responses:
+        '202':
+          description: Backup job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/series:
+    get:
+      tags: [series]
+      operationId: listSeries
+      summary: List series
+      parameters:
+        - name: q
+          in: query
+          description: Name substring filter
+          schema:
+            type: string
+        - name: monitored
+          in: query
+          schema:
+            type: boolean
+        - name: author_id
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [continuing, ended, unknown]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name, added_at, last_num]
+            default: name
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated series
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeriesCollection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [series]
+      operationId: createSeries
+      summary: Add a series (admin)
+      description: Returns 409 conflict if a series with the same normalized name exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeriesInput'
+      responses:
+        '201':
+          description: Created series
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/series/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [series]
+      operationId: getSeries
+      summary: Get a series with its books
+      responses:
+        '200':
+          description: Series with books
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeriesDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [series]
+      operationId: patchSeries
+      summary: Partially update a series (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeriesPatch'
+      responses:
+        '200':
+          description: Updated series
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    put:
+      tags: [series]
+      operationId: putSeries
+      summary: Replace a series (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeriesInput'
+      responses:
+        '200':
+          description: Updated series
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [series]
+      operationId: deleteSeries
+      summary: Delete a series (admin)
+      description: Returns 409 when the series has tracked queue/history items unless force=true.
+      parameters:
+        - name: force
+          in: query
+          description: Cascade-delete tracked queue and history rows
+          schema:
+            type: boolean
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/series/{id}/releases:
+    get:
+      tags: [series]
+      operationId: listSeriesReleases
+      summary: Upcoming and released volumes for a series (Hardcover)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Release diff (items with status new/owned/bundle/completed_series)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/calendar:
+    get:
+      tags: [series]
+      operationId: getCalendar
+      summary: New and missing volumes of monitored series
+      parameters:
+        - name: series
+          in: query
+          description: Series name or numeric series id
+          schema:
+            type: string
+        - name: series_id
+          in: query
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated calendar items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/book:
+    get:
+      tags: [books]
+      operationId: listBooks
+      summary: List books
+      parameters:
+        - name: series_id
+          in: query
+          schema:
+            type: integer
+        - name: monitored
+          in: query
+          schema:
+            type: boolean
+        - name: has_file
+          in: query
+          schema:
+            type: boolean
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [wanted, searching, grabbed, imported, missing, failed, unmonitored]
+        - name: q
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated books
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [books]
+      operationId: createBook
+      summary: Add a book (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookInput'
+      responses:
+        '201':
+          description: Created book
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/book/lookup:
+    get:
+      tags: [books]
+      operationId: lookupBook
+      summary: Look up book metadata
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: author
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lookup candidates
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/book/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [books]
+      operationId: getBook
+      summary: Get a book with files, editions, queue and history
+      responses:
+        '200':
+          description: Book detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [books]
+      operationId: patchBook
+      summary: Update a book (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookPatch'
+      responses:
+        '200':
+          description: Updated book
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [books]
+      operationId: deleteBook
+      summary: Delete a book (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/queue:
+    get:
+      tags: [queue]
+      operationId: listQueue
+      summary: List queue items
+      parameters:
+        - name: status
+          in: query
+          description: active (default) covers pending/queued/searching/downloading/importing; all disables the filter
+          schema:
+            type: string
+            enum: [active, all, pending, queued, searching, downloading, importing, completed, failed, missing, nopick, cancelled, paused]
+            default: active
+        - name: series_id
+          in: query
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated queue items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/queue/sync:
+    post:
+      tags: [queue]
+      operationId: syncQueue
+      summary: Enqueue a QueueSync job
+      responses:
+        '202':
+          description: QueueSync job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '200':
+          description: Deduplicated onto an existing queued job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/queue/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [queue]
+      operationId: getQueueItem
+      summary: Get a queue item with candidates and pick detail
+      responses:
+        '200':
+          description: Queue item detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueItemDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [queue]
+      operationId: deleteQueueItem
+      summary: Cancel a queue item (admin)
+      description: |
+        Marks the queue item cancelled and records a history event. With remove_from_client=true the
+        download is removed from its download client first; if that fails the call returns 500 and
+        the queue row is left unchanged. delete_files default true removes the work-dir file.
+        blocklist=true adds the release hash to the blocklist. Returns 204 No Content.
+      parameters:
+        - name: remove_from_client
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: delete_files
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: blocklist
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '204':
+          description: Cancelled
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/queue/{id}/retry:
+    post:
+      tags: [queue]
+      operationId: retryQueueItem
+      summary: Retry a failed or paused queue item (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202':
+          description: Requeued item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/history:
+    get:
+      tags: [queue]
+      operationId: listHistory
+      summary: List history events
+      parameters:
+        - name: event_type
+          in: query
+          schema:
+            type: string
+            enum: [grabbed, download_failed, imported, import_failed, verify_failed, deleted, renamed, blocked, search]
+        - name: book_id
+          in: query
+          schema:
+            type: integer
+        - name: series_id
+          in: query
+          schema:
+            type: integer
+        - name: since
+          in: query
+          description: RFC3339 timestamp lower bound
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/history/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [queue]
+      operationId: getHistoryItem
+      summary: Get a history event
+      responses:
+        '200':
+          description: History event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [queue]
+      operationId: deleteHistoryItem
+      summary: Delete a history event (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/wanted/missing:
+    get:
+      tags: [queue]
+      operationId: listWantedMissing
+      summary: Monitored books without a verified file
+      parameters:
+        - name: series
+          in: query
+          description: Series name or numeric series id
+          schema:
+            type: string
+        - name: monitored
+          in: query
+          description: Only books of monitored series (default true)
+          schema:
+            type: boolean
+            default: true
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated missing books
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WantedMissingCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/wanted/cutoff:
+    get:
+      tags: [queue]
+      operationId: listWantedCutoff
+      summary: Owned books below the import quality cutoff
+      parameters:
+        - name: series
+          in: query
+          description: Series name or numeric series id
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated cutoff items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WantedCutoffCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/search:
+    get:
+      tags: [search]
+      operationId: searchReleases
+      summary: Search indexers (read-only)
+      description: Searches all enabled indexers; returns scored candidate releases. Nothing is queued.
+      parameters:
+        - name: q
+          in: query
+          description: Query text (required unless series_id or book_id is given)
+          schema:
+            type: string
+        - name: author
+          in: query
+          schema:
+            type: string
+        - name: series_id
+          in: query
+          schema:
+            type: integer
+        - name: book_id
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 25
+        - name: mode
+          in: query
+          schema:
+            type: string
+            enum: [automatic, interactive]
+            default: interactive
+        - name: indexers
+          in: query
+          description: Comma-separated indexer ids
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/search/interactive:
+    post:
+      tags: [search]
+      operationId: interactiveSearch
+      summary: Interactive search (grouped by indexer, includes lending holdings)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query:
+                  type: string
+                author:
+                  type: string
+                series_id:
+                  type: integer
+                book_id:
+                  type: integer
+                indexer_ids:
+                  type: array
+                  items:
+                    type: integer
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 250
+                  default: 25
+      responses:
+        '200':
+          description: Results grouped by indexer plus a lending holdings section
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/search/grab:
+    post:
+      tags: [search]
+      operationId: grabRelease
+      summary: Grab a release and enqueue it (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrabRequest'
+      responses:
+        '202':
+          description: Queue item created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueItem'
+        '200':
+          description: Deduplicated onto an existing queue item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/indexer:
+    get:
+      tags: [indexers]
+      operationId: listIndexers
+      summary: List indexers (api_key masked)
+      responses:
+        '200':
+          description: Indexers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexerList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [indexers]
+      operationId: createIndexer
+      summary: Create an indexer (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexerInput'
+      responses:
+        '201':
+          description: Created indexer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indexer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/indexer/test:
+    post:
+      tags: [indexers]
+      operationId: testIndexerUnsaved
+      summary: Test an unsaved indexer configuration (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexerInput'
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/indexer/import/prowlarr:
+    post:
+      tags: [indexers]
+      operationId: importProwlarrIndexers
+      summary: Import indexers from Prowlarr (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                api_key:
+                  type: string
+                protocols:
+                  type: array
+                  items:
+                    type: string
+                categories:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        '200':
+          description: Import summary
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/indexer/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [indexers]
+      operationId: getIndexer
+      summary: Get an indexer
+      responses:
+        '200':
+          description: Indexer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indexer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [indexers]
+      operationId: putIndexer
+      summary: Replace an indexer (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexerInput'
+      responses:
+        '200':
+          description: Updated indexer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indexer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [indexers]
+      operationId: patchIndexer
+      summary: Partially update an indexer (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexerInput'
+      responses:
+        '200':
+          description: Updated indexer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indexer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [indexers]
+      operationId: deleteIndexer
+      summary: Delete an indexer (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/indexer/{id}/test:
+    post:
+      tags: [indexers]
+      operationId: testIndexerSaved
+      summary: Test a saved indexer (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Test result (also recorded on the indexer)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/indexer/{id}/caps:
+    get:
+      tags: [indexers]
+      operationId: getIndexerCaps
+      summary: Fetch indexer capabilities (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/blocklist:
+    get:
+      tags: [blocklist]
+      operationId: listBlocklist
+      summary: List blocklist entries (admin)
+      parameters:
+        - name: book_id
+          in: query
+          schema:
+            type: integer
+        - name: hash
+          in: query
+          schema:
+            type: string
+        - name: title_norm
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated blocklist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlocklistCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [blocklist]
+      operationId: createBlocklistEntry
+      summary: Add a blocklist entry (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlocklistInput'
+      responses:
+        '201':
+          description: Created entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlocklistEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/blocklist/{id}:
+    delete:
+      tags: [blocklist]
+      operationId: deleteBlocklistEntry
+      summary: Remove a blocklist entry (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/downloadclient:
+    get:
+      tags: [downloadclients]
+      operationId: listDownloadClients
+      summary: List download clients (secrets masked, admin)
+      responses:
+        '200':
+          description: Download clients
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadClientList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [downloadclients]
+      operationId: createDownloadClient
+      summary: Create a download client (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadClientInput'
+      responses:
+        '201':
+          description: Created download client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadClient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/downloadclient/test:
+    post:
+      tags: [downloadclients]
+      operationId: testDownloadClientUnsaved
+      summary: Test an unsaved download client (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadClientInput'
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/downloadclient/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [downloadclients]
+      operationId: getDownloadClient
+      summary: Get a download client (admin)
+      responses:
+        '200':
+          description: Download client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadClient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [downloadclients]
+      operationId: putDownloadClient
+      summary: Update a download client (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadClientInput'
+      responses:
+        '200':
+          description: Updated download client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadClient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    patch:
+      tags: [downloadclients]
+      operationId: patchDownloadClient
+      summary: Partially update a download client (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadClientInput'
+      responses:
+        '200':
+          description: Updated download client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadClient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [downloadclients]
+      operationId: deleteDownloadClient
+      summary: Delete a download client (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/downloadclient/{id}/test:
+    post:
+      tags: [downloadclients]
+      operationId: testDownloadClientSaved
+      summary: Test a saved download client (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/credential:
+    get:
+      tags: [credentials]
+      operationId: listCredentials
+      summary: List lending credentials (admin, secrets masked)
+      description: Secrets are never returned; only secret_mask, secret_set, secret_fields and settings.
+      parameters:
+        - name: kind
+          in: query
+          description: Credential kind filter (e.g. libby, ia, hoopla, zlib)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [credentials]
+      operationId: createCredential
+      summary: Create a credential (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialInput'
+      responses:
+        '201':
+          description: Created credential (secrets masked)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/credential/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [credentials]
+      operationId: getCredential
+      summary: Get a credential (admin, secrets masked)
+      responses:
+        '200':
+          description: Credential
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [credentials]
+      operationId: putCredential
+      summary: Update a credential (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialInput'
+      responses:
+        '200':
+          description: Updated credential (secrets masked)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [credentials]
+      operationId: patchCredential
+      summary: Partially update a credential (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialInput'
+      responses:
+        '200':
+          description: Updated credential (secrets masked)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [credentials]
+      operationId: deleteCredential
+      summary: Delete a credential (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/credential/{id}/test:
+    post:
+      tags: [credentials]
+      operationId: testCredential
+      summary: Test a saved credential (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialTestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/sources:
+    get:
+      tags: [lending]
+      operationId: listSources
+      summary: List lending source kinds and configured credentials
+      responses:
+        '200':
+          description: Sources
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/loans:
+    get:
+      tags: [lending]
+      operationId: listLoans
+      summary: List loans
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [active, returned, expired, failed]
+        - name: source
+          in: query
+          schema:
+            type: string
+        - name: credential_id
+          in: query
+          schema:
+            type: integer
+        - name: book_id
+          in: query
+          schema:
+            type: integer
+        - name: due_before
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated loans
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/loans/quota:
+    get:
+      tags: [lending]
+      operationId: getLoansQuota
+      summary: Today's lending quota per credential
+      responses:
+        '200':
+          description: Quota rows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuotaItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/loans/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [lending]
+      operationId: getLoan
+      summary: Get a loan
+      responses:
+        '200':
+          description: Loan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [lending]
+      operationId: deleteLoan
+      summary: Delete a loan record (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/loans/{id}/return:
+    post:
+      tags: [lending]
+      operationId: returnLoan
+      summary: Return an active loan (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                force:
+                  type: boolean
+      responses:
+        '200':
+          description: Returned loan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/loans/{id}/renew:
+    post:
+      tags: [lending]
+      operationId: renewLoan
+      summary: Renew an active loan (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                days:
+                  type: integer
+      responses:
+        '200':
+          description: Renewed loan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/loans/{id}/download:
+    post:
+      tags: [lending]
+      operationId: downloadLoan
+      summary: Download the file for an active loan (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                force:
+                  type: boolean
+      responses:
+        '200':
+          description: Download result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/holds:
+    get:
+      tags: [lending]
+      operationId: listHolds
+      summary: List holds
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: source
+          in: query
+          schema:
+            type: string
+        - name: credential_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Holds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HoldList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [lending]
+      operationId: createHold
+      summary: Place a hold (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldInput'
+      responses:
+        '201':
+          description: Created hold
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/holds/{id}:
+    delete:
+      tags: [lending]
+      operationId: deleteHold
+      summary: Cancel or delete a hold (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/holds/{id}/borrow:
+    post:
+      tags: [lending]
+      operationId: borrowHold
+      summary: Borrow a ready hold (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Borrow result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/lending/libraries:
+    get:
+      tags: [lending]
+      operationId: listLendingLibraries
+      summary: List libraries for a lending credential (admin)
+      parameters:
+        - name: credential_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Libraries
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: List notification events
+      parameters:
+        - name: event
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated notification events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/notifications/settings:
+    get:
+      tags: [notifications]
+      operationId: getNotificationSettings
+      summary: Get notification settings (webhook masked)
+      responses:
+        '200':
+          description: Notification settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [notifications]
+      operationId: putNotificationSettings
+      summary: Update notification settings (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationSettings'
+      responses:
+        '200':
+          description: Updated notification settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/command:
+    get:
+      tags: [commands]
+      operationId: listCommands
+      summary: List jobs and commands
+      parameters:
+        - name: name
+          in: query
+          description: Job name filter (must be a valid job name)
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, running, succeeded, failed, cancelled]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated jobs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [commands]
+      operationId: postCommand
+      summary: Enqueue a job or command
+      description: |
+        Enqueues a named job. Allowed names: RefreshSeries, SearchMissing, SearchSeries, RSSSync,
+        ImportScan, Backup, HealthCheck, QueueSync, NewReleases, LoanSync, ReturnDueLoans, HoldSync.
+        Admin role is required for RefreshSeries, Backup, HealthCheck, NewReleases, LoanSync,
+        ReturnDueLoans and HoldSync. SearchSeries requires seriesId and is stored as SearchMissing.
+        args is whitelisted per job name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandRequest'
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '200':
+          description: Deduplicated onto an existing queued job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/command/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [commands]
+      operationId: getCommand
+      summary: Get a job including its log
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [commands]
+      operationId: cancelCommand
+      summary: Cancel a queued or running job (admin)
+      responses:
+        '200':
+          description: Cancelled job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with username and password to receive a session cookie (public)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Logged-in user (session cookie set)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: Too many login attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: Current identity
+      responses:
+        '200':
+          description: Identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Clear the session cookie
+      responses:
+        '204':
+          description: Logged out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change the current user's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/user:
+    get:
+      tags: [auth]
+      operationId: listUsers
+      summary: List users (admin)
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [auth]
+      operationId: createUser
+      summary: Create a local user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '201':
+          description: Created user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/user/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [auth]
+      operationId: patchUser
+      summary: Update a user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [auth]
+      operationId: deleteUser
+      summary: Delete a user (admin)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/apikey:
+    get:
+      tags: [auth]
+      operationId: listAPIKeys
+      summary: List API keys (admin, key values not shown)
+      responses:
+        '200':
+          description: API keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/APIKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [auth]
+      operationId: createAPIKey
+      summary: Create an API key (admin; the key is returned once)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                role:
+                  type: string
+                  enum: [admin, user]
+                  default: admin
+                expires_at:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Created key (includes plaintext key once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/apikey/{id}:
+    delete:
+      tags: [auth]
+      operationId: deleteAPIKey
+      summary: Revoke an API key (admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key created with the librarry CLI (librarry apikey create --name NAME) or POST /api/v1/apikey
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Same API key sent as an Authorization Bearer header
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: librarry_session
+      description: Session cookie issued by POST /api/v1/auth/login
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: Resource id
+      schema:
+        type: integer
+        minimum: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Page number, 1-based (default 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      description: Items per page (1-250, default 50)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 250
+        default: 50
+
+  responses:
+    BadRequest:
+      description: Malformed request or invalid query parameter
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Authentication required or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Admin role required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: Conflict (already exists, wrong state, or tracked items present)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ValidationFailed:
+      description: Validation error (unknown field, missing or invalid value)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message, status]
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code (bad_request, unauthorized, forbidden, not_found, conflict, validation_failed, rate_limited, internal, and others)
+        message:
+          type: string
+        status:
+          type: integer
+        details:
+          description: Optional structured detail (e.g. field name, existing_id, allowed list)
+        request_id:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+
+    HealthCheck:
+      type: object
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ok, warning, error]
+        message:
+          type: string
+        elapsed_ms:
+          type: integer
+        required:
+          type: boolean
+
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, warning, error]
+        version:
+          type: string
+        checked_at:
+          type: string
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/HealthCheck'
+
+    Status:
+      type: object
+      properties:
+        version:
+          type: string
+        commit:
+          type: string
+        build_date:
+          type: string
+        started_at:
+          type: string
+        uptime_ms:
+          type: integer
+        os:
+          type: string
+        arch:
+          type: string
+        database:
+          type: object
+          properties:
+            path:
+              type: string
+            schema_version:
+              type: integer
+            ok:
+              type: boolean
+            size_bytes:
+              type: integer
+            wal:
+              type: boolean
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+          properties:
+            series:
+              type: integer
+            monitored_series:
+              type: integer
+            books:
+              type: integer
+            files:
+              type: integer
+            queue:
+              type: integer
+            history:
+              type: integer
+            blocklist:
+              type: integer
+            jobs_queued:
+              type: integer
+            jobs_running:
+              type: integer
+        config_file:
+          type: string
+        backend:
+          type: string
+        scheduler:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            jobs:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+        auth:
+          type: object
+          properties:
+            mode:
+              type: string
+            users:
+              type: integer
+            api_keys:
+              type: integer
+        health:
+          type: object
+          properties:
+            status:
+              type: string
+            errors:
+              type: array
+              items:
+                type: string
+            warnings:
+              type: array
+              items:
+                type: string
+
+    SettingItem:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+        value: {}
+
+    SettingsList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettingItem'
+
+    SettingsUpdate:
+      type: object
+      description: Either an items array of key/value objects or a flat key/value object of known setting keys.
+      additionalProperties: true
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettingItem'
+
+    Config:
+      type: object
+      description: Config sections with secrets masked.
+      additionalProperties: true
+
+    Series:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        author_id:
+          type: integer
+          nullable: true
+        author:
+          type: string
+        monitored:
+          type: boolean
+        last_num:
+          type: integer
+          nullable: true
+        match:
+          type: array
+          items:
+            type: string
+        query:
+          type: string
+        status:
+          type: string
+          enum: [continuing, ended, unknown]
+        meta_ref:
+          type: string
+        hardcover_id:
+          type: integer
+          nullable: true
+        is_completed:
+          type: boolean
+        library_relpath:
+          type: string
+        kavita_series_id:
+          type: integer
+          nullable: true
+        kavita_library_id:
+          type: integer
+          nullable: true
+        kavita_volume_count:
+          type: integer
+        sources:
+          type: array
+          items:
+            type: string
+        last_refreshed_at:
+          type: string
+          nullable: true
+        added_at:
+          type: string
+        updated_at:
+          type: string
+        book_count:
+          type: integer
+        owned_count:
+          type: integer
+        missing_count:
+          type: integer
+
+    SeriesInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        author:
+          type: string
+        monitored:
+          type: boolean
+        last_num:
+          type: integer
+        match:
+          type: array
+          items:
+            type: string
+        query:
+          type: string
+        status:
+          type: string
+          enum: [continuing, ended, unknown]
+          default: continuing
+        library_relpath:
+          type: string
+
+    SeriesPatch:
+      type: object
+      additionalProperties: false
+      description: Any subset of the SeriesInput fields.
+      properties:
+        name:
+          type: string
+        author:
+          type: string
+        monitored:
+          type: boolean
+        last_num:
+          type: integer
+        match:
+          type: array
+          items:
+            type: string
+        query:
+          type: string
+        status:
+          type: string
+          enum: [continuing, ended, unknown]
+        library_relpath:
+          type: string
+
+    SeriesDetail:
+      allOf:
+        - $ref: '#/components/schemas/Series'
+        - type: object
+          properties:
+            books:
+              type: array
+              items:
+                $ref: '#/components/schemas/Book'
+
+    SeriesCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Series'
+
+    Book:
+      type: object
+      properties:
+        id:
+          type: integer
+        series_id:
+          type: integer
+          nullable: true
+        series:
+          type: string
+        series_index:
+          type: number
+          nullable: true
+        series_index_raw:
+          type: string
+        title:
+          type: string
+        title_norm:
+          type: string
+        author_id:
+          type: integer
+          nullable: true
+        author:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        isbn:
+          type: string
+        language:
+          type: string
+        monitored:
+          type: boolean
+        status:
+          type: string
+          enum: [wanted, searching, grabbed, imported, missing, failed, unmonitored]
+        meta_ref:
+          type: string
+        cover_url:
+          type: string
+        description:
+          type: string
+        sources:
+          type: array
+          items:
+            type: string
+        added_at:
+          type: string
+        updated_at:
+          type: string
+
+    BookInput:
+      type: object
+      required: [title]
+      additionalProperties: false
+      properties:
+        series_id:
+          type: integer
+        series_index:
+          type: number
+        title:
+          type: string
+        author:
+          type: string
+        year:
+          type: integer
+        isbn:
+          type: string
+        monitored:
+          type: boolean
+          default: true
+
+    BookPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        series_id:
+          type: integer
+        series_index:
+          type: number
+        title:
+          type: string
+        author:
+          type: string
+        year:
+          type: integer
+        isbn:
+          type: string
+        monitored:
+          type: boolean
+        status:
+          type: string
+          enum: [wanted, searching, grabbed, imported, missing, failed, unmonitored]
+
+    BookDetail:
+      allOf:
+        - $ref: '#/components/schemas/Book'
+        - type: object
+          properties:
+            files:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            editions:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            queue:
+              type: object
+              nullable: true
+              additionalProperties: true
+            history:
+              type: array
+              items:
+                $ref: '#/components/schemas/HistoryItem'
+
+    BookCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Book'
+
+    QueueItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+          nullable: true
+        series:
+          type: string
+        num:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        status:
+          type: string
+          enum: [pending, queued, searching, downloading, importing, completed, failed, missing, nopick, cancelled, paused]
+        stage:
+          type: string
+        verified:
+          type: boolean
+        progress:
+          type: number
+        size:
+          type: string
+        size_left:
+          type: string
+        source:
+          type: string
+        download_id:
+          type: string
+        candidate_md5:
+          type: string
+        attempts:
+          type: integer
+        reason:
+          type: string
+        retry_after:
+          type: string
+          nullable: true
+        added_at:
+          type: string
+        updated_at:
+          type: string
+        book:
+          type: object
+          additionalProperties: true
+        download_client:
+          type: string
+
+    QueueItemDetail:
+      allOf:
+        - $ref: '#/components/schemas/QueueItem'
+        - type: object
+          properties:
+            candidates:
+              type: array
+              items: {}
+            pick: {}
+            queries:
+              type: array
+              items: {}
+            metadata_enrichment: {}
+            library_path:
+              type: string
+            local_path:
+              type: string
+            file:
+              type: string
+            ext:
+              type: string
+            query:
+              type: string
+            failed_stage:
+              type: string
+            pages:
+              type: integer
+            mediaerrors:
+              type: integer
+
+    QueueCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueItem'
+
+    HistoryItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+          nullable: true
+        series_id:
+          type: integer
+          nullable: true
+        series:
+          type: string
+        title:
+          type: string
+        num:
+          type: string
+        event_type:
+          type: string
+          enum: [grabbed, download_failed, imported, import_failed, verify_failed, deleted, renamed, blocked, search]
+        source:
+          type: string
+        download_id:
+          type: string
+        data: {}
+        occurred_at:
+          type: string
+
+    HistoryCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryItem'
+
+    WantedMissingItem:
+      type: object
+      properties:
+        book_id:
+          type: integer
+        series_id:
+          type: integer
+          nullable: true
+        series:
+          type: string
+        series_index:
+          type: number
+          nullable: true
+        title:
+          type: string
+        author:
+          type: string
+        status:
+          type: string
+        reason:
+          type: string
+        added_at:
+          type: string
+
+    WantedMissingCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WantedMissingItem'
+
+    WantedCutoffItem:
+      type: object
+      properties:
+        book_id:
+          type: integer
+        series:
+          type: string
+        series_index:
+          type: number
+          nullable: true
+        title:
+          type: string
+        current:
+          type: object
+          properties:
+            format:
+              type: string
+            pages:
+              type: integer
+              nullable: true
+            mediaerrors:
+              type: integer
+        reason:
+          type: string
+          enum: [non-epub, low_pages, media_errors]
+
+    WantedCutoffCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WantedCutoffItem'
+
+    CalendarItem:
+      type: object
+      properties:
+        book_id:
+          type: integer
+        series_id:
+          type: integer
+        series:
+          type: string
+        series_index:
+          type: number
+          nullable: true
+        series_index_raw:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        status:
+          type: string
+        sources:
+          type: array
+          items:
+            type: string
+        added_at:
+          type: string
+        kind:
+          type: string
+          enum: [new]
+
+    CalendarCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarItem'
+
+    ReleaseCandidate:
+      type: object
+      properties:
+        id:
+          type: string
+        indexer_id:
+          type: integer
+        indexer:
+          type: string
+        kind:
+          type: string
+        protocol:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        year:
+          type: integer
+        format:
+          type: string
+        ext:
+          type: string
+        lang:
+          type: string
+        size:
+          type: string
+        size_bytes:
+          type: integer
+        source:
+          type: string
+        md5:
+          type: string
+        infohash:
+          type: string
+        categories:
+          type: array
+          items:
+            type: integer
+        publish_date:
+          type: string
+          nullable: true
+        info_url:
+          type: string
+        guid:
+          type: string
+        score:
+          type: number
+        recall:
+          type: number
+        precision:
+          type: number
+        blocklisted:
+          type: boolean
+        owned:
+          type: boolean
+        canGrab:
+          type: boolean
+        reject_reasons:
+          type: array
+          items:
+            type: string
+        also_on:
+          type: array
+          items:
+            type: string
+
+    SearchResponse:
+      type: object
+      properties:
+        query:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseCandidate'
+        sources_used:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        elapsed_ms:
+          type: integer
+
+    GrabRequest:
+      type: object
+      required: [indexer_id, guid]
+      additionalProperties: false
+      properties:
+        indexer_id:
+          type: integer
+        guid:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        format:
+          type: string
+        info_hash:
+          type: string
+        magnet_url:
+          type: string
+        size_bytes:
+          type: integer
+        protocol:
+          type: string
+          enum: [http, nzb, torrent]
+        series:
+          type: string
+        num:
+          type: string
+        series_id:
+          type: integer
+        book_id:
+          type: integer
+        query:
+          type: string
+        force:
+          type: boolean
+
+    Indexer:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [torznab, newznab, libgen, zlib_phone]
+        url:
+          type: string
+        api_key:
+          type: string
+          description: Masked value or empty (never the clear API key)
+        api_path:
+          type: string
+        categories:
+          type: array
+          items:
+            type: integer
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        enable_automatic_search:
+          type: boolean
+        enable_interactive_search:
+          type: boolean
+        extra:
+          type: object
+          additionalProperties: true
+        last_test_at:
+          type: string
+          nullable: true
+        last_test_ok:
+          type: boolean
+          nullable: true
+        last_test_message:
+          type: string
+
+    IndexerInput:
+      type: object
+      additionalProperties: false
+      description: On create, name and kind are required. Masked api_key values (starting with the mask prefix) are ignored on update.
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [torznab, newznab, libgen, zlib_phone]
+        url:
+          type: string
+        api_key:
+          type: string
+        api_path:
+          type: string
+        categories:
+          type: array
+          items:
+            type: integer
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        enable_automatic_search:
+          type: boolean
+        enable_interactive_search:
+          type: boolean
+        extra:
+          type: object
+          additionalProperties: true
+
+    IndexerList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Indexer'
+
+    TestResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        message:
+          type: string
+        elapsed_ms:
+          type: integer
+        details:
+          type: object
+          additionalProperties: true
+
+    BlocklistEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        book_id:
+          type: integer
+          nullable: true
+        series_id:
+          type: integer
+          nullable: true
+        title:
+          type: string
+        title_norm:
+          type: string
+        hash:
+          type: string
+        source:
+          type: string
+        indexer_id:
+          type: integer
+          nullable: true
+        reason:
+          type: string
+        message:
+          type: string
+        created_at:
+          type: string
+
+    BlocklistInput:
+      type: object
+      additionalProperties: false
+      description: hash or title is required.
+      properties:
+        book_id:
+          type: integer
+        hash:
+          type: string
+        title:
+          type: string
+        source:
+          type: string
+        reason:
+          type: string
+
+    BlocklistCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlocklistEntry'
+
+    DownloadClient:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [builtin, sabnzbd, qbittorrent]
+        protocol:
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+          nullable: true
+        use_ssl:
+          type: boolean
+        url_base:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+          description: Masked when set
+        api_key:
+          type: string
+          description: Masked when set
+        category:
+          type: string
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        extra:
+          type: object
+          additionalProperties: true
+        last_test_at:
+          type: string
+          nullable: true
+        last_test_ok:
+          type: boolean
+          nullable: true
+        last_test_message:
+          type: string
+
+    DownloadClientInput:
+      type: object
+      additionalProperties: false
+      description: On create, name and kind are required. Masked secrets (starting with the mask prefix) are ignored on update.
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [builtin, sabnzbd, qbittorrent]
+        protocol:
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+        use_ssl:
+          type: boolean
+        url_base:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+        api_key:
+          type: string
+        category:
+          type: string
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        extra:
+          type: object
+          additionalProperties: true
+
+    DownloadClientList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownloadClient'
+
+    Credential:
+      type: object
+      description: Secret values are never exposed; only masked metadata.
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+        label:
+          type: string
+        settings:
+          type: object
+          additionalProperties: true
+        secret_fields:
+          type: array
+          items:
+            type: string
+        secret_mask:
+          type: string
+        secret_set:
+          type: boolean
+        status:
+          type: string
+        status_message:
+          type: string
+        quota: {}
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        last_test_at:
+          type: string
+          nullable: true
+        last_test_ok:
+          type: boolean
+          nullable: true
+
+    CredentialInput:
+      type: object
+      additionalProperties: false
+      description: kind is required on create; secret is a write-only object of secret field values (never returned).
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        settings:
+          type: object
+          additionalProperties: true
+        secret:
+          type: object
+          additionalProperties: true
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+
+    CredentialList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Credential'
+
+    CredentialTestResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        status:
+          type: string
+        message:
+          type: string
+        elapsed_ms:
+          type: integer
+        quota:
+          type: object
+          nullable: true
+          properties:
+            limit:
+              type: integer
+            used:
+              type: integer
+            day:
+              type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    SourceList:
+      type: object
+      additionalProperties: true
+      description: Supported lending source kinds with schema fields and configured credential summaries (no secrets).
+
+    QuotaItem:
+      type: object
+      properties:
+        credential_id:
+          type: integer
+        source:
+          type: string
+        day:
+          type: string
+        used:
+          type: integer
+        limit:
+          type: integer
+        remaining:
+          type: integer
+
+    Loan:
+      type: object
+      properties:
+        id:
+          type: integer
+        source:
+          type: string
+        credential_id:
+          type: integer
+          nullable: true
+        credential_label:
+          type: string
+        book_id:
+          type: integer
+          nullable: true
+        library_key:
+          type: string
+        card_id:
+          type: string
+        title_id:
+          type: string
+        external_id:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        series:
+          type: string
+        format:
+          type: string
+        format_requested:
+          type: string
+        state:
+          type: string
+          enum: [active, returned, expired, failed]
+        borrowed_at:
+          type: string
+        expires_at:
+          type: string
+          nullable: true
+        returned_at:
+          type: string
+          nullable: true
+        imported_at:
+          type: string
+          nullable: true
+        auto_return:
+          type: boolean
+        renewed_count:
+          type: integer
+        hold_id:
+          type: integer
+          nullable: true
+        last_error:
+          type: string
+        data: {}
+
+    LoanCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Loan'
+
+    Hold:
+      type: object
+      properties:
+        id:
+          type: integer
+        source:
+          type: string
+        credential_id:
+          type: integer
+          nullable: true
+        credential_label:
+          type: string
+        book_id:
+          type: integer
+          nullable: true
+        library_key:
+          type: string
+        card_id:
+          type: string
+        title_id:
+          type: string
+        hold_id:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        format:
+          type: string
+        state:
+          type: string
+        position:
+          type: integer
+          nullable: true
+        wait_days:
+          type: integer
+          nullable: true
+        placed_at:
+          type: string
+        ready_at:
+          type: string
+          nullable: true
+        borrowed_at:
+          type: string
+          nullable: true
+        cancelled_at:
+          type: string
+          nullable: true
+        last_synced_at:
+          type: string
+          nullable: true
+        data: {}
+
+    HoldList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hold'
+
+    HoldInput:
+      type: object
+      additionalProperties: false
+      description: title_id or book_id is required.
+      properties:
+        book_id:
+          type: integer
+        title_id:
+          type: string
+        credential_id:
+          type: integer
+        format:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+
+    NotificationEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+        event:
+          type: string
+        title:
+          type: string
+        message:
+          type: string
+        data: {}
+        status:
+          type: string
+        channel:
+          type: string
+        created_at:
+          type: string
+
+    NotificationCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationEvent'
+
+    NotificationSettings:
+      type: object
+      description: webhook_url is returned masked; a value starting with the mask prefix is left unchanged on update.
+      properties:
+        enabled:
+          type: boolean
+        webhook_url:
+          type: string
+        webhook_set:
+          type: boolean
+        on_grab:
+          type: boolean
+        on_import:
+          type: boolean
+        on_failure:
+          type: boolean
+        on_health:
+          type: boolean
+
+    CommandRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          enum: [RefreshSeries, SearchMissing, SearchSeries, RSSSync, ImportScan, Backup, HealthCheck, QueueSync, NewReleases, LoanSync, ReturnDueLoans, HoldSync]
+        seriesId:
+          type: integer
+          description: Series-scoped jobs (required for SearchSeries)
+        bookId:
+          type: integer
+        args:
+          type: object
+          additionalProperties: true
+          description: Whitelisted per job (grab/limit/query, force, path, credentialId/dryRun, loanId/dryRun)
+
+    Job:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        series_id:
+          type: integer
+          nullable: true
+        book_id:
+          type: integer
+          nullable: true
+        args: {}
+        priority:
+          type: integer
+        attempts:
+          type: integer
+        max_attempts:
+          type: integer
+        scheduled_for:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          nullable: true
+        finished_at:
+          type: string
+          nullable: true
+        duration_ms:
+          type: integer
+          nullable: true
+        trigger:
+          type: string
+        message:
+          type: string
+        result: {}
+        log:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        deduplicated:
+          type: boolean
+
+    JobCollection:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+
+    Me:
+      type: object
+      properties:
+        auth_kind:
+          type: string
+          enum: [apikey, session]
+        user:
+          $ref: '#/components/schemas/User'
+        oidc:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            issuer_url:
+              type: string
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [admin, user]
+        disabled:
+          type: boolean
+        auth_source:
+          type: string
+
+    UserInput:
+      type: object
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [admin, user]
+        disabled:
+          type: boolean
+
+    APIKey:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        prefix:
+          type: string
+        role:
+          type: string
+          enum: [admin, user]
+        expires_at:
+          type: string
+          nullable: true
+        last_used_at:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+        key:
+          type: string
+          description: Plaintext key, returned only in the POST create response

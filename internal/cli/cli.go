@@ -721,6 +721,7 @@ func buildRoot() *cobra.Command {
 	addPhase2Commands(root)
 	addPhase7Commands(root)
 	addBrowserCommands(root)
+	addMCPCommands(root)
 
 	return root
 }
