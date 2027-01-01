@@ -456,8 +456,8 @@ to `web/dist/`. It is embedded into the Go binary by `web/embed.go`
 go build -o librarry ./cmd/librarry
 go vet ./...
 go test ./...
-cd /home/manicca/book-acquire-tests && \
-  BOOK_ACQUIRE_DIR=/home/manicca/librarry python3 acceptance.py /home/manicca/librarry/librarry
+cd /home/user/book-acquire-tests && \
+  BOOK_ACQUIRE_DIR=/home/user/librarry python3 acceptance.py /home/user/librarry/librarry
 # FAIL=0 expected
 ```
 

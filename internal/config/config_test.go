@@ -11,7 +11,7 @@ import (
 )
 
 func TestStarterConfigHasNoHouseSpecifics(t *testing.T) {
-	banned := []string{"/home/manicca", "/mnt/nvme1", "ftower", "R5GLB", "hermes"}
+	banned := []string{"/home/user", "/mnt/data", "arrhost", "SECRETTOKEN", "hermes"}
 	for _, bad := range banned {
 		if strings.Contains(config.StarterConfig, bad) {
 			t.Fatalf("%s found in starter config", bad)
@@ -77,7 +77,7 @@ func TestDoctorLocalPasses(t *testing.T) {
 
 func TestRepoHasNoHousePathsInGo(t *testing.T) {
 	root := filepath.Join("..", "..")
-	banned := []string{"/home/manicca", "manicca", "/mnt/nvme1", "ftower", "R5GLB"}
+	banned := []string{"/home/user", "alice", "/mnt/data", "arrhost", "SECRETTOKEN"}
 	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil

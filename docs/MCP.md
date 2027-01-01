@@ -52,11 +52,11 @@ Add to `~/.hermes/config.yaml`:
 ```yaml
 mcp_servers:
   librarry:
-    command: "librarry"          # or /home/manicca/librarry/librarry
+    command: "librarry"          # or /home/user/librarry/librarry
     args: ["mcp"]
     env:
       LIBRARRY_URL: "http://127.0.0.1:8787"
-      LIBRARRY_API_KEY_FILE: "/home/manicca/.librarry-api-key"
+      LIBRARRY_API_KEY_FILE: "/home/user/.librarry-api-key"
     timeout: 120
     connect_timeout: 30
 ```
@@ -77,7 +77,7 @@ than an inline key so the secret does not live in `config.yaml`.
       "args": ["mcp"],
       "env": {
         "LIBRARRY_URL": "http://127.0.0.1:8787",
-        "LIBRARRY_API_KEY_FILE": "/home/manicca/.librarry-api-key"
+        "LIBRARRY_API_KEY_FILE": "/home/user/.librarry-api-key"
       }
     }
   }

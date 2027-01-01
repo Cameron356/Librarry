@@ -2,7 +2,7 @@
 
 Status: 2026-12-31 · source of truth: `book-acquire-maturing-plan.md` §3, §3.1, §4, §4.1, §7, §8
 Audience: coding agent implementing phases 1–2 of `librarry` in Go. Everything not stated
-here is a decision; do not re-open it. The Python repo `/home/manicca/book-acquire` is the
+here is a decision; do not re-open it. The Python repo `/home/user/book-acquire` is the
 reference for behaviour it already implements (state shapes, token rules, reporter rows).
 
 ## 0. Conventions
@@ -920,7 +920,7 @@ CLI and server share `internal/store`, `internal/auth`, `internal/jobs`; both re
 # librarry day-1 demo — run after: librarry db-import (once)
 set -euo pipefail
 LR=${LR:-http://127.0.0.1:8787}
-CFG=${CFG:-/home/manicca/.config/librarry/librarry.toml}
+CFG=${CFG:-/home/user/.config/librarry/librarry.toml}
 
 # 0. one-time: bootstrap admin + a machine key (server may already be running)
 librarry --config "$CFG" apikey create --name demo --role admin    # prints "key": "lr_..." once

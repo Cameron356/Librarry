@@ -159,7 +159,7 @@ func newSSHJobEnv(t *testing.T) (*jobEnv, *fakeRemote) {
 	e.Cfg.LibgenBase = stub.URL
 	e.Cfg.LibgenFallback = stub.URL
 	e.Cfg.Backend = "ssh"
-	e.Cfg.SSHHost = "fake-ftower"
+	e.Cfg.SSHHost = "fake-server"
 	e.Cfg.Inbox = "/srv/books/inbox"
 	e.Cfg.Ingest = "/srv/books/ingest"
 	e.Cfg.Library = "/srv/books/library"

@@ -38,8 +38,8 @@ curl -s http://127.0.0.1:8787/api/v1/system/health
   needs no Node. Rebuild UI: `cd web && npm run build`.
 - E2E (browser): `cd web && npm run e2e` (Playwright, boots a temp server).
 - TypeScript check: `cd web && npm run typecheck`.
-- CLI parity acceptance suite (frozen Python oracle `/home/manicca/book-acquire`):
-  `cd /home/manicca/book-acquire-tests && BOOK_ACQUIRE_DIR=<repo> python3 acceptance.py <repo>/librarry`
+- CLI parity acceptance suite (frozen Python oracle `/home/user/book-acquire`):
+  `cd /home/user/book-acquire-tests && BOOK_ACQUIRE_DIR=<repo> python3 acceptance.py <repo>/librarry`
   → must end `FAIL=0`.
 
 ## Safety rules for agents

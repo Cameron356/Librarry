@@ -6,15 +6,15 @@ category: self-hosting
 
 # Librarry (Radarr-for-books) — agent driver
 
-Librarry is the Go service at `/home/manicca/librarry` (single binary `librarry`):
+Librarry is the Go service at `/home/user/librarry` (single binary `librarry`):
 monitors book series/books, searches indexers (torznab/newznab/libgen/z-lib phone) and
 lending sources (Libby, Internet Archive, Hoopla, z-lib), grabs releases into a download
 client (SABnzbd/qBittorrent/builtin), verifies/imports files, and serves a web UI, the
 `/api/v1` REST API, the `librarry` CLI and an MCP stdio server (`librarry mcp`).
 
-Read [`docs/agent-surfaces.md`](/home/manicca/librarry/docs/agent-surfaces.md) (surfaces,
-rules), [`docs/MCP.md`](/home/manicca/librarry/docs/MCP.md) (full tool reference + client
-config) and [`docs/openapi.yaml`](/home/manicca/librarry/docs/openapi.yaml) (every
+Read [`docs/agent-surfaces.md`](/home/user/librarry/docs/agent-surfaces.md) (surfaces,
+rules), [`docs/MCP.md`](/home/user/librarry/docs/MCP.md) (full tool reference + client
+config) and [`docs/openapi.yaml`](/home/user/librarry/docs/openapi.yaml) (every
 endpoint) before doing anything non-trivial.
 
 ## When to use
@@ -42,7 +42,7 @@ Librarry must be running (`librarry serve`, or a container; default
        args: ["mcp"]
        env:
          LIBRARRY_URL: "http://127.0.0.1:8787"
-         LIBRARRY_API_KEY_FILE: "/home/manicca/.librarry-api-key"
+         LIBRARRY_API_KEY_FILE: "/home/user/.librarry-api-key"
    ```
 
    In Docker: `docker exec -i -e LIBRARRY_API_KEY_FILE=/config/api-key librarry librarry mcp`
@@ -129,7 +129,7 @@ committed files. Writes need an admin-role key.
 - **Repo work:** don't modify `internal/lending/*`, `Dockerfile` or `README.md` unless the
   task says so. Verify with `go build -o librarry ./cmd/librarry`, `go vet ./...`,
   `go test ./...`, and the acceptance suite
-  (`cd /home/manicca/book-acquire-tests && BOOK_ACQUIRE_DIR=/home/manicca/librarry python3 acceptance.py /home/manicca/librarry/librarry` → FAIL=0).
+  (`cd /home/user/book-acquire-tests && BOOK_ACQUIRE_DIR=/home/user/librarry python3 acceptance.py /home/user/librarry/librarry` → FAIL=0).
 
 ## References
 

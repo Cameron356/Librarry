@@ -1,21 +1,21 @@
 # Go port brief — librarry CLI parity (v0.1)
 
-You are porting the frozen Python tool `/home/manicca/book-acquire` to Go in the
-existing repo `/home/manicca/librarry` (module `github.com/Cameron356/librarry`,
+You are porting the frozen Python tool `/home/user/book-acquire` to Go in the
+existing repo `/home/user/librarry` (module `github.com/Cameron356/librarry`,
 Go 1.27 at ~/.local/bin/go; GOCACHE/GOPATH already configured via `go env -w`).
 
 ## Definition of done (all three)
 
-1. `cd /home/manicca/librarry && go build -o librarry ./cmd/librarry` works.
+1. `cd /home/user/librarry && go build -o librarry ./cmd/librarry` works.
 2. `go test ./...` passes — port the intents of the Python unit tests
-   (`/home/manicca/book-acquire/tests/*.py`: test_config, test_core, test_metadata,
+   (`/home/user/book-acquire/tests/*.py`: test_config, test_core, test_metadata,
    test_watch, test_hermes).
 3. The black-box acceptance suite passes:
    ```
-   cd /home/manicca/book-acquire-tests && \
-   BOOK_ACQUIRE_DIR=/home/manicca/librarry python3 acceptance.py /home/manicca/librarry/librarry
+   cd /home/user/book-acquire-tests && \
+   BOOK_ACQUIRE_DIR=/home/user/librarry python3 acceptance.py /home/user/librarry/librarry
    ```
-   → `FAIL=0` (it is read-only/dry-run only; ssh to `ftower` for listings is allowed).
+   → `FAIL=0` (it is read-only/dry-run only; ssh to `arrhost` for listings is allowed).
 
 ## Source of truth
 
@@ -25,7 +25,7 @@ Go 1.27 at ~/.local/bin/go; GOCACHE/GOPATH already configured via `go env -w`).
   `remote.py`, `kavita.py`, `series_map.py`, `watch.py`, `hermes_init.py`,
   `sources/libgen.py`, `sources/zlib_phone.py`; launcher `book-acquire`;
   `README.md`, `book-acquire.toml.example`.
-- Do NOT modify `/home/manicca/book-acquire` or `/home/manicca/book-acquire-tests`.
+- Do NOT modify `/home/user/book-acquire` or `/home/user/book-acquire-tests`.
 - `go get` works from here (network ok).
 
 ## Must match (acceptance + existing callers depend on it)
@@ -97,7 +97,7 @@ any HTTP bits). Keep it stdlib-lean.
 
 ## Work method
 
-- Work in `/home/manicca/librarry` only; commit frequently; never `git push`.
+- Work in `/home/user/librarry` only; commit frequently; never `git push`.
 - Port bottom-up (config/queue → epub/verify → enrich → libgen → ingest/kavita/
   series_map → runner → watch → hermes → cli), running `go test ./...` after each
   step and the acceptance suite when the CLI is wired.

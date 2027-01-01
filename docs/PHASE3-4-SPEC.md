@@ -4,7 +4,7 @@ Status: 2026-12-31 · source of truth: `book-acquire-maturing-plan.md` §3, §3.
 Audience: coding agent implementing phases 3–4 in Go on top of the phase 1–2 code. Conventions from
 `docs/PHASE1-2-SPEC.md` §0 apply unchanged (timestamps, booleans, JSON columns, normalisers, secret
 masking, error envelope, collection shapes). Not stated here = decided; do not re-open. The Python
-repo `/home/manicca/book-acquire` stays the oracle for libgen/watch filters
+repo `/home/user/book-acquire` stays the oracle for libgen/watch filters
 (`sources/libgen.py`, `sources/zlib_phone.py`, `watch.py`). Do not edit `internal/` files another
 agent is modifying; this document is the contract for them.
 
@@ -624,8 +624,8 @@ curl -sS -H "x-api-key: $KEY" "$LR/api/v1/blocklist" | jq '.total,.items[0].titl
 # RSSSync twice: second run queued 0, skipped_seen>0 (mock feed or live)
 curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/command -d '{"name":"RSSSync"}' | jq .id
 # client tests (real SAB/qB or mocks): ok true with version+categories
-curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/downloadclient/test -d '{"name":"sab","kind":"sabnzbd","protocol":"nzb","host":"ftower.lan","port":8080,"api_key":"…","category":"books"}' | jq '{ok,message,details}'
-curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/downloadclient/test -d '{"name":"qb","kind":"qbittorrent","protocol":"torrent","host":"ftower.lan","port":8080,"username":"…","password":"…","category":"books"}' | jq '{ok,message,details}'
+curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/downloadclient/test -d '{"name":"sab","kind":"sabnzbd","protocol":"nzb","host":"server.lan","port":8080,"api_key":"…","category":"books"}' | jq '{ok,message,details}'
+curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/downloadclient/test -d '{"name":"qb","kind":"qbittorrent","protocol":"torrent","host":"server.lan","port":8080,"username":"…","password":"…","category":"books"}' | jq '{ok,message,details}'
 # grab -> queue downloading -> QueueSync -> progress/completed
 curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/search/grab -d '{"indexer_id":'$ID',"guid":"…","title":"…","book_id":55}' | jq '{status,download_id,download_client}'
 curl -sS -H "x-api-key: $KEY" -X POST $LR/api/v1/queue/sync | jq .id ; curl -sS -H "x-api-key: $KEY" "$LR/api/v1/queue/$QID" | jq '{status,stage,progress,size,size_left}'

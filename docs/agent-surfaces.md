@@ -49,8 +49,8 @@ go build -o librarry ./cmd/librarry
 go vet ./...
 go test ./...
 # black-box CLI acceptance suite:
-cd /home/manicca/book-acquire-tests && BOOK_ACQUIRE_DIR=/home/manicca/librarry \
-  python3 acceptance.py /home/manicca/librarry/librarry   # FAIL=0 required
+cd /home/user/book-acquire-tests && BOOK_ACQUIRE_DIR=/home/user/librarry \
+  python3 acceptance.py /home/user/librarry/librarry   # FAIL=0 required
 ```
 
 ## Safe (read-only) vs state-changing

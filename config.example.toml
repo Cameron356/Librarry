@@ -54,7 +54,7 @@ api_url = "https://api.hardcover.app/v1/graphql"
 token_path = "/config/hardcover.token"
 
 # [ssh] # only for backend = "ssh" (fTower watcher/sweep/Kavita contract)
-# host = "ftower"
+# host = "arrhost"
 # inbox = "/srv/books/inbox"
 # ingest = "/srv/books/ingest"
 # library = "/srv/books/library"
