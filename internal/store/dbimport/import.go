@@ -577,6 +577,18 @@ func seriesDiff(a, b *seriesRec) bool {
 		a.Sources != b.Sources
 }
 
+// markBookImported flips a wanted/missing book to imported when a verified
+// file is known to exist. Books already in another status are left alone.
+func (im *imp) markBookImported(bookID int64) error {
+	if bookID == 0 {
+		return nil
+	}
+	_, err := im.conn.ExecContext(im.ctx,
+		`UPDATE books SET status='imported', updated_at=? WHERE id=? AND status IN ('wanted','missing')`,
+		im.now, bookID)
+	return err
+}
+
 // ---- books ----
 
 type bookRec struct {
@@ -1024,7 +1036,10 @@ func (im *imp) importSeriesMap(raw []byte) error {
 			b.BooksUpdated++
 		}
 		if bookID != 0 {
-			_, fCreated, fUpdated, err := im.upsertFile(bookID, p.Path, p.Relpath, p.Format, "seriesmap", 0, 0, nil, nil, "")
+			// Series-map entries are files that already went through
+			// verify+sweep: they are owned, verified files (exists_flag is
+			// still set later by the Kavita match pass).
+			_, fCreated, fUpdated, err := im.upsertFile(bookID, p.Path, p.Relpath, p.Format, "seriesmap", 0, 1, nil, nil, "")
 			if err != nil {
 				return err
 			}
@@ -1032,6 +1047,9 @@ func (im *imp) importSeriesMap(raw []byte) error {
 				b.FilesCreated++
 			} else if fUpdated {
 				b.FilesUpdated++
+			}
+			if err := im.markBookImported(bookID); err != nil {
+				return err
 			}
 		}
 	}
@@ -1181,10 +1199,12 @@ func parseStoredTime(s string) time.Time {
 func statusMap(stStatus, stage string) (qStatus, bStatus string, verified bool) {
 	switch stStatus {
 	case "downloaded":
-		if stage == "verified" {
+		if stage == "verified" || stage == "imported" {
 			return "completed", "imported", true
 		}
 		return "importing", "grabbed", false
+	case "completed", "imported":
+		return "completed", "imported", true
 	case "failed":
 		return "failed", "failed", false
 	case "nopick":
@@ -1693,14 +1713,23 @@ func (im *imp) importKavita(data *KavitaData) error {
 				changed = true
 			}
 		}
+		// A Kavita-matched media file is proof the file exists on disk: mark
+		// it verified and its book imported.
+		if fileRec.Verified == 0 {
+			fileRec.Verified = 1
+			changed = true
+		}
 		if changed {
 			_, err := im.conn.ExecContext(im.ctx,
-				`UPDATE files SET kavita_mediafile_id=?, kavita_pages=?, exists_flag=?, updated_at=? WHERE id=?`,
-				nullInt(fileRec.KavitaMediafileID), nullInt(fileRec.KavitaPages), fileRec.ExistsFlag, im.now, fileRec.ID)
+				`UPDATE files SET kavita_mediafile_id=?, kavita_pages=?, exists_flag=?, verified=?, updated_at=? WHERE id=?`,
+				nullInt(fileRec.KavitaMediafileID), nullInt(fileRec.KavitaPages), fileRec.ExistsFlag, fileRec.Verified, im.now, fileRec.ID)
 			if err != nil {
 				return err
 			}
 			b.FilesMatched++
+		}
+		if err := im.markBookImported(fileRec.BookID); err != nil {
+			return err
 		}
 	}
 

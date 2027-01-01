@@ -60,6 +60,12 @@ func DiffVolumes(vols []Volume, ownedTitles []string) DiffResult {
 	out := DiffResult{}
 	seen := map[string]bool{}
 	for _, v := range vols {
+		// Non-canonical rows are translations/alternate editions of a work
+		// already represented by the canonical volume: never treat them as a
+		// new/owned/bundle volume.
+		if !v.IsCanonical() {
+			continue
+		}
 		title := strings.TrimSpace(v.Title)
 		if title == "" {
 			continue
@@ -90,6 +96,9 @@ func DiffVolumes(vols []Volume, ownedTitles []string) DiffResult {
 func MaxVolumePosition(vols []Volume) int {
 	max := 0
 	for _, v := range vols {
+		if !v.IsCanonical() {
+			continue
+		}
 		if IsBundleTitle(v.Title) {
 			continue
 		}

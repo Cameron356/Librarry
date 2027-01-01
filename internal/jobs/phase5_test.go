@@ -19,8 +19,9 @@ import (
 )
 
 type hcFixtureVol struct {
-	Position float64
-	Title    string
+	Position    float64
+	Title       string
+	CanonicalID *int64
 }
 
 func hardcoverStub(t *testing.T, seriesName string, completed bool, vols []hcFixtureVol) *httptest.Server {
@@ -47,9 +48,18 @@ func hardcoverStub(t *testing.T, seriesName string, completed bool, vols []hcFix
 				"search": map[string]any{"results": string(rb)},
 			}})
 		case strings.Contains(req.Query, "series("):
+			if !strings.Contains(req.Query, "canonical_id") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"errors":[{"message":"series query must request canonical_id"}]}`))
+				return
+			}
 			bs := make([]any, 0, len(vols))
-			for _, v := range vols {
-				bs = append(bs, map[string]any{"position": v.Position, "book": map[string]any{"title": v.Title}})
+			for i, v := range vols {
+				book := map[string]any{"id": 1000 + i, "title": v.Title, "canonical_id": nil}
+				if v.CanonicalID != nil {
+					book["canonical_id"] = *v.CanonicalID
+				}
+				bs = append(bs, map[string]any{"position": v.Position, "book": book})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
 				"series": []any{map[string]any{
@@ -82,13 +92,18 @@ func TestRefreshSeriesHardcoverVolumesAndBundles(t *testing.T) {
 	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")
 	e := newJobEnv(t)
 	ctx := context.Background()
+	trans := int64(1003)
 	srv := hardcoverStub(t, "Levon Cade", false, []hcFixtureVol{
-		{1, "Trade"},
-		{2, "Night"},
-		{2.5, "Ride"},
-		{3, "Run"},
-		{0, "Complete Series"},
-		{0, "Volumes 1-6"},
+		{Position: 1, Title: "Trade"},
+		{Position: 2, Title: "Night"},
+		{Position: 2.5, Title: "Ride"},
+		{Position: 3, Title: "Run"},
+		{Position: 0, Title: "Complete Series"},
+		{Position: 0, Title: "Volumes 1-6"},
+		// Translations/editions of canonical volumes: skipped entirely.
+		{Position: 8, Title: "Run (Deutsch)", CanonicalID: &trans},
+		{Position: 9, Title: "Run (Français)", CanonicalID: &trans},
+		{Position: 0, Title: "Levon Cade Sammelband", CanonicalID: &trans},
 	})
 	enableHardcover(t, e, srv.URL)
 	ln := int64(2)
@@ -119,6 +134,11 @@ func TestRefreshSeriesHardcoverVolumesAndBundles(t *testing.T) {
 	}
 	if _, ok := byTitle["Volumes 1-6"]; ok {
 		t.Fatalf("bundle title should be skipped: %v", byTitle)
+	}
+	for _, title := range []string{"Run (Deutsch)", "Run (Français)", "Levon Cade Sammelband"} {
+		if _, ok := byTitle[title]; ok {
+			t.Fatalf("translation/edition should be skipped: %s", title)
+		}
 	}
 	if b := byTitle["Ride"]; b.SeriesIndex == nil || *b.SeriesIndex != 2.5 || b.SeriesIndexRaw != "2.5" || b.Status != "wanted" {
 		t.Fatalf("Ride volume=%+v", b)
@@ -153,8 +173,8 @@ func TestNewReleasesRespectsIsCompleted(t *testing.T) {
 	e := newJobEnv(t)
 	ctx := context.Background()
 	srv := hardcoverStub(t, "Levon Cade", true, []hcFixtureVol{
-		{3, "Run"},
-		{11, "Scourge"},
+		{Position: 3, Title: "Run"},
+		{Position: 11, Title: "Scourge"},
 	})
 	enableHardcover(t, e, srv.URL)
 	ln := int64(12)
@@ -242,8 +262,8 @@ func TestNewReleasesAutoGrabEndToEndWithWebhook(t *testing.T) {
 	}
 
 	srv := hardcoverStub(t, "Levon Cade", false, []hcFixtureVol{
-		{3, "Levon Cade Run"},
-		{0, "Complete Series"},
+		{Position: 3, Title: "Levon Cade Run"},
+		{Position: 0, Title: "Complete Series"},
 	})
 	enableHardcover(t, e, srv.URL)
 	ln := int64(2)

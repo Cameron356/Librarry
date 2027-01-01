@@ -259,6 +259,9 @@ func (s *Server) handleWantedMissing(w http.ResponseWriter, r *http.Request) {
 	where := []string{
 		"b.monitored = 1",
 		"b.status <> 'unmonitored'",
+		// An already-imported book is owned even if its file row is missing or
+		// stale; never surface it as wanted/missing.
+		"b.status <> 'imported'",
 		"NOT EXISTS (SELECT 1 FROM files f WHERE f.book_id = b.id AND f.verified = 1)",
 	}
 	args := []any{}

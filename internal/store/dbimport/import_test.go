@@ -179,8 +179,18 @@ func TestGoldenImport(t *testing.T) {
 		t.Errorf("queue json fields = %s", got)
 	}
 	// files
-	if got := q(`SELECT format || '|' || exists_flag || '|' || verified || '|' || source || '|' || kavita_mediafile_id || '|' || kavita_pages FROM files WHERE path='/srv/books/library/Chuck Dixon/Levon Cade/Levon Cade 03 - Run - Chuck Dixon.epub'`); got != `epub|1|0|seriesmap|900|200` {
+	if got := q(`SELECT format || '|' || exists_flag || '|' || verified || '|' || source || '|' || kavita_mediafile_id || '|' || kavita_pages FROM files WHERE path='/srv/books/library/Chuck Dixon/Levon Cade/Levon Cade 03 - Run - Chuck Dixon.epub'`); got != `epub|1|1|seriesmap|900|200` {
 		t.Errorf("Run synthetic file = %s", got)
+	}
+	// series-map books are owned/imported even without a state.json row.
+	if got := q(`SELECT status FROM books WHERE title='Last Stand'`); got != `imported` {
+		t.Errorf("Last Stand book status = %s", got)
+	}
+	if got := q(`SELECT status FROM books WHERE title=?`, "The Mystery at Devil's Paw"); got != `imported` {
+		t.Errorf("Mystery book status = %s", got)
+	}
+	if got := q(`SELECT COUNT(*) FROM books b WHERE b.status='imported' AND NOT EXISTS (SELECT 1 FROM files f WHERE f.book_id=b.id AND f.verified=1)`); got != `0` {
+		t.Errorf("imported books without verified file = %s", got)
 	}
 	if got := q(`SELECT format || '|' || exists_flag || '|' || verified || '|' || source || '|' || size || '|' || page_count || '|' || md5 FROM files WHERE path='/work/levon/run.epub'`); got != `epub|1|1|queue|1234|200|abc123` {
 		t.Errorf("Run verified file = %s", got)
@@ -433,6 +443,49 @@ func TestParseSeriesMap(t *testing.T) {
 	}
 	if out[3].SeriesIndex != nil || out[3].NumRaw != "" || out[3].BookTitle != "Fallback" || !out[3].Mismatch {
 		t.Errorf("fallback entry = %+v", out[3])
+	}
+}
+
+func TestSeriesMapBookIsImportedAndNotWantedMissing(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	sm := `[
+ {"title":"Run","author_last":"dixon","title_tokens":["run"],"dst":"Chuck Dixon/Levon Cade","filename":"Levon Cade 03 - Run - Chuck Dixon"}
+]`
+	if err := os.WriteFile(filepath.Join(home, "seriesmap.json"), []byte(sm), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Settings{Home: home, Backend: "local", LibraryDir: "/srv/books/library", LibraryID: "1"}
+	d, err := store.Open(ctx, filepath.Join(home, "librarry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rep, err := Run(ctx, d, Options{Home: home, Config: cfg, SeriesMapPath: filepath.Join(home, "seriesmap.json"), SkipKavita: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.SeriesMap.BooksCreated != 1 || rep.SeriesMap.FilesCreated != 1 {
+		t.Fatalf("series-map report = %+v", rep.SeriesMap)
+	}
+	var status string
+	var verified int
+	if err := d.QueryRowContext(ctx,
+		`SELECT b.status, f.verified FROM books b JOIN files f ON f.book_id=b.id WHERE b.title='Run'`).Scan(&status, &verified); err != nil {
+		t.Fatal(err)
+	}
+	if status != "imported" || verified != 1 {
+		t.Fatalf("book status=%q file verified=%d, want imported/1", status, verified)
+	}
+	// The /wanted/missing predicate excludes the imported book.
+	var missing int
+	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM books b WHERE b.monitored = 1 AND b.status <> 'unmonitored'
+		AND b.status <> 'imported'
+		AND NOT EXISTS (SELECT 1 FROM files f WHERE f.book_id = b.id AND f.verified = 1)`).Scan(&missing); err != nil {
+		t.Fatal(err)
+	}
+	if missing != 0 {
+		t.Fatalf("wanted/missing includes imported book: %d", missing)
 	}
 }
 

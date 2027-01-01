@@ -50,17 +50,26 @@ func fixtureServer(t *testing.T, completed bool) *httptest.Server {
 				"data": map[string]any{"search": map[string]any{"results": string(rb)}},
 			})
 		case strings.Contains(req.Query, "series("):
+			if !strings.Contains(req.Query, "canonical_id") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"errors":[{"message":"series query must request canonical_id"}]}`))
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{"series": []any{map[string]any{
 					"name": "Levon Cade", "books_count": 12, "primary_books_count": 12,
 					"is_completed": completed,
 					"book_series": []any{
-						map[string]any{"position": 1, "book": map[string]any{"title": "Trade"}},
-						map[string]any{"position": 2, "book": map[string]any{"title": "Night"}},
-						map[string]any{"position": 2.5, "book": map[string]any{"title": "Ride"}},
-						map[string]any{"position": 3, "book": map[string]any{"title": "Run"}},
-						map[string]any{"position": 0, "book": map[string]any{"title": "Complete Series"}},
-						map[string]any{"position": 0, "book": map[string]any{"title": "Volumes 1-6"}},
+						map[string]any{"position": 1, "book": map[string]any{"id": 101, "title": "Trade", "canonical_id": nil}},
+						map[string]any{"position": 2, "book": map[string]any{"id": 102, "title": "Night", "canonical_id": nil}},
+						map[string]any{"position": 2.5, "book": map[string]any{"id": 103, "title": "Ride", "canonical_id": nil}},
+						map[string]any{"position": 3, "book": map[string]any{"id": 104, "title": "Run", "canonical_id": nil}},
+						map[string]any{"position": 0, "book": map[string]any{"id": 105, "title": "Complete Series", "canonical_id": nil}},
+						map[string]any{"position": 0, "book": map[string]any{"id": 106, "title": "Volumes 1-6", "canonical_id": nil}},
+						// Translations/editions: canonical_id points at the canonical book.
+						map[string]any{"position": 4, "book": map[string]any{"id": 201, "title": "Run (Deutsch)", "canonical_id": 104}},
+						map[string]any{"position": 9, "book": map[string]any{"id": 202, "title": "Trade (Français)", "canonical_id": 101}},
+						map[string]any{"position": 0, "book": map[string]any{"id": 203, "title": "Levon Cade Sammelband", "canonical_id": 104}},
 					},
 				}}},
 			})
@@ -127,11 +136,18 @@ func TestSearchSeriesAndGetSeriesShapes(t *testing.T) {
 	if s.Name != "Levon Cade" || s.BooksCount != 12 || s.PrimaryBooksCount != 12 || s.IsCompleted {
 		t.Fatalf("series=%+v", s)
 	}
-	if len(s.Volumes) != 6 {
+	if len(s.Volumes) != 9 {
 		t.Fatalf("volumes=%+v", s.Volumes)
 	}
 	if s.Volumes[2].Title != "Ride" || s.Volumes[2].Position != 2.5 {
 		t.Fatalf("2.5 volume=%+v", s.Volumes[2])
+	}
+	if s.Volumes[0].BookID != 101 || !s.Volumes[0].IsCanonical() {
+		t.Fatalf("canonical volume=%+v", s.Volumes[0])
+	}
+	tr := s.Volumes[6]
+	if tr.Title != "Run (Deutsch)" || tr.CanonicalID == nil || *tr.CanonicalID != 104 || tr.IsCanonical() {
+		t.Fatalf("translation volume=%+v", tr)
 	}
 	// is_completed is respected in parsing.
 	srv2 := fixtureServer(t, true)
@@ -172,6 +188,9 @@ func TestErrorHandlingDoesNotLeakToken(t *testing.T) {
 }
 
 func TestDiffVolumesTitleSetBundlesAndPositions(t *testing.T) {
+	canon104 := int64(104)
+	canon101 := int64(101)
+	canon105 := int64(105)
 	vols := []Volume{
 		{Position: 1, Title: "Trade"},
 		{Position: 2, Title: "Night"},
@@ -180,6 +199,10 @@ func TestDiffVolumesTitleSetBundlesAndPositions(t *testing.T) {
 		{Position: 0, Title: "Complete Series"},
 		{Position: 0, Title: "Volumes 1-6"},
 		{Position: 0, Title: "Levon Cade: Books 1-3"},
+		// Translations/editions must be ignored by diff and MaxVolumePosition.
+		{Position: 4, Title: "Run (Deutsch)", CanonicalID: &canon104},
+		{Position: 9, Title: "Trade (Français)", CanonicalID: &canon101},
+		{Position: 12, Title: "Traducción de Complete Series", CanonicalID: &canon105},
 	}
 	d := DiffVolumes(vols, []string{"RUN", "Night (Levon Cade #2)"})
 	if len(d.Bundles) != 3 {

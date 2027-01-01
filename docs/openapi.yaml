@@ -794,7 +794,7 @@ paths:
     get:
       tags: [queue]
       operationId: listWantedMissing
-      summary: Monitored books without a verified file
+      summary: Monitored wanted/missing books without a verified file (excludes imported)
       parameters:
         - name: series
           in: query

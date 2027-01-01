@@ -193,6 +193,42 @@ func addDBCommands(root *cobra.Command) {
 	importCmd.Flags().BoolVar(&dryRun, "dry-run", false, "run the import then roll back")
 	importCmd.Flags().BoolVar(&importJSON, "json", false, "emit JSON")
 	root.AddCommand(importCmd)
+
+	// db-repair
+	var repairDryRun, repairJSON bool
+	repairCmd := &cobra.Command{
+		Use:   "db-repair",
+		Short: "reconcile legacy DB verified flags and imported book statuses",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			s, err := loadNoQueueConfig(cmd)
+			if err != nil {
+				return err
+			}
+			ctx := context.Background()
+			d, err := store.OpenRaw(ctx, s.DatabasePath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+				exitCode = 1
+				return nil
+			}
+			defer d.Close()
+			rep, err := store.Repair(ctx, d, store.RepairOptions{DryRun: repairDryRun})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+				exitCode = 1
+				return nil
+			}
+			if repairJSON {
+				fmt.Println(rep.JSON())
+			} else {
+				fmt.Print(rep.Text())
+			}
+			return nil
+		},
+	}
+	repairCmd.Flags().BoolVar(&repairDryRun, "dry-run", false, "report changes without applying them")
+	repairCmd.Flags().BoolVar(&repairJSON, "json", false, "emit JSON")
+	root.AddCommand(repairCmd)
 }
 
 func loadNoQueueConfig(cmd *cobra.Command) (*config.Settings, error) {

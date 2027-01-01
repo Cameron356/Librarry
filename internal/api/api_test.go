@@ -559,6 +559,17 @@ func TestSeriesBooksPaginationAndCRUD(t *testing.T) {
 	if wm["total"].(float64) != 1 {
 		t.Fatalf("wanted missing=%s", raw)
 	}
+	// A stale 'imported' book without a verified file must never show as missing.
+	if _, err := e.DB.ExecContext(context.Background(), `UPDATE books SET status='imported' WHERE id=?`, bid); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = e.do(t, "GET", "/api/v1/wanted/missing?series=Levon%20Cade", nil, e.admin())
+	if decodeMap(t, raw)["total"].(float64) != 0 {
+		t.Fatalf("imported book should be excluded from wanted missing: %s", raw)
+	}
+	if _, err := e.DB.ExecContext(context.Background(), `UPDATE books SET status='wanted' WHERE id=?`, bid); err != nil {
+		t.Fatal(err)
+	}
 	// Delete series conflicts while tracked? books don't count, queue/history do. Delete ok.
 	resp, _ = e.do(t, "DELETE", "/api/v1/series/"+itoa(sid), nil, e.admin())
 	if resp.StatusCode != 204 {

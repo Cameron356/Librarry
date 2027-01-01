@@ -113,10 +113,17 @@ type Series struct {
 }
 
 // Volume is one book_series row (position is community data; 2.5 exists).
+// CanonicalID is nil for the canonical/primary edition of a work; translations
+// and alternate editions point it at the canonical book's id.
 type Volume struct {
-	Position float64
-	Title    string
+	Position    float64
+	Title       string
+	BookID      int64
+	CanonicalID *int64
 }
+
+// IsCanonical reports whether this row is the canonical edition of a work.
+func (v Volume) IsCanonical() bool { return v.CanonicalID == nil }
 
 type gqlError struct {
 	Message string `json:"message"`
@@ -220,7 +227,7 @@ func (c *Client) GetSeries(ctx context.Context, id int64) (*Series, error) {
     is_completed
     book_series(order_by: {position: asc}) {
       position
-      book { title }
+      book { id title canonical_id }
     }
   }
 }`
@@ -273,15 +280,21 @@ func parseRawSeries(raw json.RawMessage) (*Series, error) {
 	var bsr []struct {
 		Position *float64 `json:"position"`
 		Book     *struct {
-			Title string `json:"title"`
+			ID          json.RawMessage `json:"id"`
+			Title       string          `json:"title"`
+			CanonicalID json.RawMessage `json:"canonical_id"`
 		} `json:"book"`
 	}
 	if rawBS := m["book_series"]; len(rawBS) > 0 {
 		if err := json.Unmarshal(rawBS, &bsr); err == nil {
 			for _, row := range bsr {
 				title := ""
+				var bookID int64
 				if row.Book != nil {
 					title = strings.TrimSpace(row.Book.Title)
+					if id, ok := rawIntOK(row.Book.ID); ok {
+						bookID = id
+					}
 				}
 				if title == "" {
 					continue
@@ -290,11 +303,28 @@ func parseRawSeries(raw json.RawMessage) (*Series, error) {
 				if row.Position != nil {
 					pos = *row.Position
 				}
-				out.Volumes = append(out.Volumes, Volume{Position: pos, Title: title})
+				vol := Volume{Position: pos, Title: title, BookID: bookID}
+				if row.Book != nil {
+					vol.CanonicalID = rawNullableInt(row.Book.CanonicalID)
+				}
+				out.Volumes = append(out.Volumes, vol)
 			}
 		}
 	}
 	return out, nil
+}
+
+// rawNullableInt parses a nullable GraphQL integer: null/missing -> nil, a
+// number (or numeric string) -> pointer.
+func rawNullableInt(raw json.RawMessage) *int64 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+	if n, ok := rawIntOK(raw); ok {
+		return &n
+	}
+	return nil
 }
 
 func parseSearchResults(raw json.RawMessage) []SeriesHit {
