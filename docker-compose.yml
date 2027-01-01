@@ -28,7 +28,7 @@
 services:
   librarry:
     # Prebuilt image, published by GitHub Actions on every v* tag:
-    #   docker pull ghcr.io/cameron356/librarry:v0.1.0   (tags: v0.1.0, 0.1.0, 0.1, latest)
+    #   docker pull ghcr.io/cameron356/librarry:v0.1.0   (tags: v0.1.0, 0.1.0, latest)
     image: ghcr.io/cameron356/librarry:v0.1.0
     # …or build from this checkout instead:
     # build: .
