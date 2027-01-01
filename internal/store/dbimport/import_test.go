@@ -105,7 +105,7 @@ func TestGoldenImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.SchemaVersion != 4 {
+	if rep.SchemaVersion != 5 {
 		t.Errorf("schema version = %d", rep.SchemaVersion)
 	}
 	if rep.Watchlist != (Bucket{Read: 2, SeriesCreated: 2}) {

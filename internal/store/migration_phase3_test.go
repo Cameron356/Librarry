@@ -36,8 +36,8 @@ func TestMigrateV1ToV2Phase3(t *testing.T) {
 	if err := Migrate(ctx, d); err != nil {
 		t.Fatalf("migrate v1->latest: %v", err)
 	}
-	if v, _ := d.UserVersion(ctx); v != 4 {
-		t.Fatalf("user_version=%d want 4", v)
+	if v, _ := d.UserVersion(ctx); v != 5 {
+		t.Fatalf("user_version=%d want 5", v)
 	}
 	// Existing job row preserved.
 	got, err := d.GetJob(ctx, j.ID)
@@ -46,7 +46,7 @@ func TestMigrateV1ToV2Phase3(t *testing.T) {
 	}
 	// Migration rows recorded.
 	var smCount int
-	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&smCount); err != nil || smCount != 4 {
+	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&smCount); err != nil || smCount != 5 {
 		t.Fatalf("schema_migrations count=%d err=%v", smCount, err)
 	}
 	// New indexes exist.
@@ -93,8 +93,8 @@ func TestFreshDBIsV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.UserVersion(ctx); v != 4 {
-		t.Fatalf("fresh user_version=%d want 4", v)
+	if v, _ := d.UserVersion(ctx); v != 5 {
+		t.Fatalf("fresh user_version=%d want 5", v)
 	}
 	// Settings from migration/seed are present in a fresh DB.
 	if got, _ := d.GetSetting(ctx, "search.recall_gate"); got != "0.75" {

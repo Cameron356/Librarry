@@ -146,6 +146,47 @@ export interface HistoryItem {
   occurred_at: string;
 }
 
+export interface BookRequest {
+  id: number;
+  user_id: number;
+  username?: string;
+  title: string;
+  author: string;
+  isbn: string;
+  year: number | null;
+  note: string;
+  status: string;
+  book_id: number | null;
+  series_id: number | null;
+  decided_by: number | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  book_status?: string;
+  has_file?: boolean;
+}
+
+export interface LookupResult {
+  title: string;
+  author: string;
+  year: number | string | null;
+  isbn: string;
+  language?: string;
+  publisher?: string;
+  pages?: number | null;
+  cover_url?: string;
+  description?: string;
+  source?: string;
+  source_id?: string;
+  edition_count?: number | null;
+}
+
+export interface LookupResponse {
+  query: string;
+  results: LookupResult[];
+  note?: string;
+}
+
 export interface WantedMissingItem {
   book_id: number;
   series_id: number | null;

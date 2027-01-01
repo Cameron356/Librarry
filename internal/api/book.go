@@ -339,6 +339,7 @@ type lookupResult struct {
 	Publisher    string `json:"publisher"`
 	Pages        any    `json:"pages"`
 	CoverURL     string `json:"cover_url"`
+	Description  string `json:"description,omitempty"`
 	Source       string `json:"source"`
 	SourceID     string `json:"source_id"`
 	EditionCount any    `json:"edition_count"`
@@ -415,6 +416,7 @@ func (s *Server) lookupOpenLibrary(r *http.Request, query string) ([]lookupResul
 			CoverID          any      `json:"cover_i"`
 			Key              string   `json:"key"`
 			EditionCount     any      `json:"edition_count"`
+			FirstSentence    []string `json:"first_sentence"`
 		} `json:"docs"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
@@ -426,6 +428,9 @@ func (s *Server) lookupOpenLibrary(r *http.Request, query string) ([]lookupResul
 			Title: d.Title, Author: strings.Join(d.AuthorName, ", "),
 			Year: d.FirstPublishYear, Pages: d.Pages,
 			Source: "openlibrary", SourceID: d.Key, EditionCount: d.EditionCount,
+		}
+		if len(d.FirstSentence) > 0 {
+			res.Description = truncateSnippet(strings.Join(d.FirstSentence, " "), 240)
 		}
 		if len(d.ISBN) > 0 {
 			res.ISBN = d.ISBN[0]
@@ -468,6 +473,7 @@ func (s *Server) lookupGoogleBooks(r *http.Request, query string) ([]lookupResul
 				Publisher     string   `json:"publisher"`
 				PageCount     any      `json:"pageCount"`
 				Language      string   `json:"language"`
+				Description   string   `json:"description"`
 				ImageLinks    struct {
 					Thumbnail string `json:"thumbnail"`
 				} `json:"imageLinks"`
@@ -488,6 +494,7 @@ func (s *Server) lookupGoogleBooks(r *http.Request, query string) ([]lookupResul
 			Title: vi.Title, Author: strings.Join(vi.Authors, ", "),
 			Publisher: vi.Publisher, Pages: vi.PageCount, Language: vi.Language,
 			CoverURL: vi.ImageLinks.Thumbnail, Source: "googlebooks", SourceID: it.ID,
+			Description: truncateSnippet(vi.Description, 240),
 		}
 		if y := parseYear(vi.PublishedDate); y != 0 {
 			res.Year = y
@@ -501,6 +508,14 @@ func (s *Server) lookupGoogleBooks(r *http.Request, query string) ([]lookupResul
 		out = append(out, res)
 	}
 	return out, nil
+}
+
+func truncateSnippet(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	return strings.TrimSpace(s[:n]) + "…"
 }
 
 func parseYear(s string) int {

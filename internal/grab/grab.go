@@ -1278,6 +1278,7 @@ func (e *Env) finishImportSuccess(ctx context.Context, qi *store.QueueItem, ix *
 			b.Status = "imported"
 			_ = e.DB.UpdateBook(ctx, b)
 		}
+		_ = e.DB.ReconcileRequestsForBook(ctx, *qi.BookID)
 		data := map[string]any{
 			"origin": origin, "path": qi.LibraryPath, "md5": md5, "pages": qi.Pages,
 		}

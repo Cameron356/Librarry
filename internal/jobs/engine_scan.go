@@ -201,6 +201,8 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 		if s.ID > 0 {
 			sid := s.ID
 			req.SeriesID = &sid
+		} else if s.BookID != nil {
+			req.BookID = s.BookID
 		} else if j != nil && j.BookID != nil {
 			req.BookID = j.BookID
 		}
@@ -257,6 +259,12 @@ func scanSeriesWithEngine(ctx context.Context, j *store.Job, d *Deps, l *Logger,
 			titleNorm := store.TitleNorm(title)
 			if s.ID > 0 {
 				if b, berr := d.DB.BookBySeriesTitle(ctx, &s.ID, titleNorm); berr == nil {
+					book = b
+				}
+			} else if s.BookID != nil {
+				// Standalone book scope: bind every hit to the target book
+				// rather than creating a duplicate standalone row.
+				if b, berr := d.DB.GetBook(ctx, *s.BookID); berr == nil {
 					book = b
 				}
 			}

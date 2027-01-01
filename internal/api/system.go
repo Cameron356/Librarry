@@ -147,6 +147,7 @@ var knownSettings = map[string]bool{
 	"backup.keep":                              true,
 	"health.probe_cache_seconds":               true,
 	"ui.title":                                 true,
+	"requests.auto_approve":                    true,
 	// Phase 3–4 settings
 	"scheduler.QueueSync.interval_seconds": true,
 	"indexer.request_timeout_seconds":      true,

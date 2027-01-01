@@ -30,6 +30,8 @@ tags:
     description: Series monitoring
   - name: books
     description: Books and releases
+  - name: requests
+    description: Family ebook request portal
   - name: queue
     description: Download queue, history and wanted lists
   - name: search
@@ -584,6 +586,168 @@ paths:
       responses:
         '204':
           description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/request:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: List requests (own for role=user, all for admin)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, searching, available, failed, denied]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Request collection
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  page:
+                    type: integer
+                  page_size:
+                    type: integer
+                  total:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [requests]
+      operationId: createRequest
+      summary: Request a book (any authenticated user)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestInput'
+      responses:
+        '201':
+          description: Request created (auto-approved when requests.auto_approve is true)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /api/v1/request/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: Get one request (owner or admin)
+      responses:
+        '200':
+          description: Request detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [requests]
+      operationId: patchRequest
+      summary: Update request status (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestPatch'
+      responses:
+        '200':
+          description: Updated request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [requests]
+      operationId: deleteRequest
+      summary: Cancel/delete a request (owner pending/approved, admin any)
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/request/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [requests]
+      operationId: approveRequest
+      summary: Approve a pending request and start the search (admin)
+      responses:
+        '200':
+          description: Approved request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/request/{id}/deny:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [requests]
+      operationId: denyRequest
+      summary: Deny a request (admin)
+      responses:
+        '200':
+          description: Denied request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3866,6 +4030,76 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Job'
+
+    BookRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        username:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        isbn:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        note:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, searching, available, failed, denied]
+        book_id:
+          type: integer
+          nullable: true
+        series_id:
+          type: integer
+          nullable: true
+        decided_by:
+          type: integer
+          nullable: true
+        decided_at:
+          type: string
+          nullable: true
+        book_status:
+          type: string
+          description: Current status of the linked book (wanted/searching/grabbed/imported/failed…)
+        has_file:
+          type: boolean
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    RequestInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+        author:
+          type: string
+        isbn:
+          type: string
+        year:
+          type: integer
+        note:
+          type: string
+
+    RequestPatch:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, approved, searching, available, failed, denied]
 
     Me:
       type: object

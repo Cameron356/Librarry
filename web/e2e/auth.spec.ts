@@ -27,6 +27,7 @@ test.describe('authentication', () => {
     await expect(page.locator('.side-foot')).toContainText('session auth');
     await expect(page.locator('.nav-link')).toContainText([
       'Dashboard',
+      'Requests',
       'Series',
       'Search',
       'Queue',

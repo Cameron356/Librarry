@@ -38,6 +38,7 @@ test.describe('navigation', () => {
     const errors = collectPageErrors(page);
 
     for (const [link, heading] of [
+      ['Requests', 'Requests'],
       ['Queue', 'Queue'],
       ['History', 'History'],
       ['Wanted', 'Wanted'],

@@ -38,6 +38,9 @@ type Series struct {
 	OwnedCount         int      `json:"owned_count"`
 	MissingCount       int      `json:"missing_count"`
 	MatchTokensRawNull bool     `json:"-"`
+	// BookID is a transient job-scope marker for standalone (no-series) books;
+	// it is never loaded from or persisted to the series table.
+	BookID *int64 `json:"-"`
 }
 
 // SeriesFilter filters ListSeries.

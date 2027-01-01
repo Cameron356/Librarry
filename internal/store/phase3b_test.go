@@ -53,8 +53,8 @@ func TestMigrateV2ToV4PreservesJobsAndHistory(t *testing.T) {
 		t.Fatalf("migrate to latest: %v", err)
 	}
 	v, _ := d.UserVersion(ctx)
-	if v != 4 {
-		t.Fatalf("user_version=%d want 4", v)
+	if v != 5 {
+		t.Fatalf("user_version=%d want 5", v)
 	}
 	if _, err := d.ActiveJobByName(ctx, "SearchMissing"); err != nil {
 		t.Fatalf("job not preserved: %v", err)

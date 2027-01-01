@@ -96,18 +96,7 @@ func resolveSeriesScope(ctx context.Context, d *Deps, j *store.Job) ([]store.Ser
 			}
 			return []store.Series{*s}, nil
 		}
-		// Standalone book: synthesise a series-like scope.
-		match := []string{}
-		for _, t := range store.Tokens(b.Title) {
-			match = append(match, t)
-		}
-		sort.Strings(match)
-		return []store.Series{{
-			ID:     0,
-			Name:   b.Series,
-			Author: b.Author,
-			Match:  match,
-		}}, nil
+		return []store.Series{standaloneBookScope(b)}, nil
 	}
 	if j.SeriesID != nil {
 		s, err := d.DB.GetSeries(ctx, *j.SeriesID)
@@ -121,7 +110,35 @@ func resolveSeriesScope(ctx context.Context, d *Deps, j *store.Job) ([]store.Ser
 	if err != nil {
 		return nil, err
 	}
+	// Standalone monitored wanted books have no series row; include them so
+	// SearchMissing searches requests/standalone books too.
+	standalone, err := d.DB.ListStandaloneWantedBooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range standalone {
+		list = append(list, standaloneBookScope(&standalone[i]))
+	}
 	return list, nil
+}
+
+// standaloneBookScope synthesises a series-like search scope for a standalone
+// book (series_id NULL) so the existing series scanner can search it.
+func standaloneBookScope(b *store.Book) store.Series {
+	match := store.Tokens(b.Title)
+	if match == nil {
+		match = []string{}
+	}
+	sort.Strings(match)
+	id := b.ID
+	return store.Series{
+		ID:     0,
+		BookID: &id,
+		Name:   b.Title,
+		Author: b.Author,
+		Query:  b.Title,
+		Match:  match,
+	}
 }
 
 func nextVolumeNumber(ctx context.Context, d *store.DB, s *store.Series) int {
@@ -331,6 +348,7 @@ func grabQueueItem(ctx context.Context, j *store.Job, d *Deps, l *Logger, qi *st
 			b.Status = "imported"
 			_ = d.DB.UpdateBook(ctx, b)
 		}
+		_ = d.DB.ReconcileRequestsForBook(ctx, *qi.BookID)
 		recordHistory(ctx, d, j, qi, "imported", map[string]any{
 			"origin": "job", "job_id": j.ID, "path": dst, "md5": md5, "pages": qi.Pages,
 		})
@@ -514,6 +532,7 @@ func grabQueueItemRemote(ctx context.Context, j *store.Job, d *Deps, l *Logger, 
 			b.Status = "imported"
 			_ = d.DB.UpdateBook(ctx, b)
 		}
+		_ = d.DB.ReconcileRequestsForBook(ctx, *qi.BookID)
 		recordHistory(ctx, d, j, qi, "imported", map[string]any{
 			"origin": "job", "job_id": j.ID, "path": libraryPath, "md5": md5,
 			"pages": qi.Pages, "mediaerrors": matchRes["mediaerrors"],
@@ -582,6 +601,7 @@ func handleSearchMissing(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 	if err != nil {
 		return nil, err
 	}
+	_ = d.DB.ReconcileRequests(ctx)
 	return map[string]any{
 		"series_scanned": res.SeriesScanned,
 		"candidates":     res.Candidates,
@@ -713,6 +733,7 @@ func handleImportScan(ctx context.Context, j *store.Job, d *Deps, l *Logger) (an
 			b.Status = "imported"
 			_ = d.DB.UpdateBook(ctx, b)
 		}
+		_ = d.DB.ReconcileRequestsForBook(ctx, *q.BookID)
 		has, herr := d.DB.HasImportedHistory(ctx, *q.BookID, p)
 		if herr == nil && !has {
 			data, _ := json.Marshal(map[string]any{

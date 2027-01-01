@@ -30,6 +30,8 @@ var seedSettings = []struct{ key, value string }{
 	{"backup.keep", "7"},
 	{"health.probe_cache_seconds", "300"},
 	{"ui.title", `"Librarry"`},
+	// Request portal: auto-approve family requests (set false to require admin approval).
+	{"requests.auto_approve", "true"},
 	// Phase 3–4 settings (docs/PHASE3-4-SPEC.md §3)
 	{"scheduler.QueueSync.interval_seconds", "30"},
 	{"indexer.request_timeout_seconds", "20"},

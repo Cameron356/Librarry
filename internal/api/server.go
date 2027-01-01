@@ -200,6 +200,15 @@ func (s *Server) mountAPI(r chi.Router) {
 		r.Patch("/book/{id}", s.adminWrapped(s.handlePatchBook))
 		r.Delete("/book/{id}", s.adminWrapped(s.handleDeleteBook))
 
+		// Request portal (family ebook requests)
+		r.Post("/request", s.handleCreateRequest)
+		r.Get("/request", s.handleListRequests)
+		r.Get("/request/{id}", s.handleGetRequest)
+		r.Patch("/request/{id}", s.adminWrapped(s.handlePatchRequest))
+		r.Delete("/request/{id}", s.handleDeleteRequest)
+		r.Post("/request/{id}/approve", s.adminWrapped(s.handleApproveRequest))
+		r.Post("/request/{id}/deny", s.adminWrapped(s.handleDenyRequest))
+
 		// Queue / history / wanted
 		r.Get("/queue", s.handleListQueue)
 		r.Post("/queue/sync", s.handlePostQueueSync)

@@ -33,8 +33,8 @@ func TestMigrateV2ToV3Phase5(t *testing.T) {
 	if err := Migrate(ctx, d); err != nil {
 		t.Fatalf("migrate v2->v3: %v", err)
 	}
-	if v, _ := d.UserVersion(ctx); v != 4 {
-		t.Fatalf("user_version=%d want 4", v)
+	if v, _ := d.UserVersion(ctx); v != 5 {
+		t.Fatalf("user_version=%d want 5", v)
 	}
 	if st, err := os.Stat(path + ".pre-3"); err != nil || st.Size() == 0 {
 		t.Fatalf("pre-3 backup missing: %v", err)

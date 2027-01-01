@@ -15,9 +15,11 @@ import { notificationsView } from './views/notifications';
 import { settingsView } from './views/settings';
 import { loansView } from './views/loans';
 import { holdsView } from './views/holds';
+import { requestsView } from './views/requests';
 
 const routes: RouteDef[] = [
   { pattern: '/', handler: () => dashboardView() },
+  { pattern: '/requests', handler: () => requestsView() },
   { pattern: '/series', handler: (ctx) => seriesListView(ctx) },
   { pattern: '/series/:id', handler: (ctx) => seriesDetailView(ctx) },
   { pattern: '/book/:id', handler: (ctx) => bookDetailView(ctx) },
@@ -36,6 +38,7 @@ const routes: RouteDef[] = [
 
 const NAV: { href: string; path: string; label: string; adminOnly?: boolean }[] = [
   { href: '#/', path: '/', label: 'Dashboard' },
+  { href: '#/requests', path: '/requests', label: 'Requests' },
   { href: '#/series', path: '/series', label: 'Series' },
   { href: '#/search', path: '/search', label: 'Search' },
   { href: '#/queue', path: '/queue', label: 'Queue' },
@@ -115,6 +118,15 @@ async function renderRoute(): Promise<void> {
   if (!viewEl) return;
   const seq = ++routeSeq;
   const { path, query } = parseHash(window.location.hash);
+  // Role=user lands on the request portal; admins keep the dashboard default.
+  if (path === '/' && !isAdmin()) {
+    const target = '#/requests';
+    if (window.location.hash !== target) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + target);
+    }
+    await renderRoute();
+    return;
+  }
   updateNav(path);
   const match = matchRoute(routes, path);
   if (!match) {

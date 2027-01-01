@@ -336,6 +336,46 @@ the current release of the playwright-community project; its module path is
 
 ---
 
+## Request portal
+
+Non-admin family accounts (role `user`) get a Jellyseerr-style request page: the
+**Requests** page is their default landing page after login (admins keep the
+Dashboard default). They search by title or author (`GET /api/v1/book/lookup`),
+tap **Request**, and watch the status chip move Pending → Approved → Searching →
+Available (or Denied). Requests are visible only to their owner; admins see all.
+
+API surface (all authenticated; see `docs/openapi.yaml`):
+
+- `POST /api/v1/request` — request a book (`title` required; `author`, `isbn`,
+  `year`, `note` optional). Any role.
+- `GET /api/v1/request` — own requests for role `user`, all for admins
+  (`status`, `page`, `page_size` filters).
+- `GET /api/v1/request/{id}` — owner or admin.
+- `DELETE /api/v1/request/{id}` — owner may cancel only while `pending`/`approved`
+  (not once searching/available); admins may delete any.
+- `POST /api/v1/request/{id}/approve` and `/deny` — admin only (also
+  `PATCH /api/v1/request/{id}` with `{"status": ...}`).
+
+The setting `requests.auto_approve` defaults to `true`: a new request is approved
+immediately, Librarry links an existing book by normalised title (in any series)
+or creates a standalone monitored `wanted` book (sources `["request"]`), and
+enqueues a book-scoped `SearchMissing` job with `{"grab": true}`. The normal
+grab/verify/import pipeline then runs; the request flips to `available` once a
+verified file exists (status is also derived lazily on read). Standalone books
+have no series: `SearchMissing` scans monitored standalone wanted books as well
+as monitored series. If no release is found the request stays approved/searching
+and the response's `book_status` shows the book's current state.
+
+To require admin approval, set `requests.auto_approve` to `false` in
+Settings → General (or `PUT /api/v1/system/settings` with
+`{"requests.auto_approve": false}`). New requests then stay `pending` until an
+admin taps Approve or Deny on the Requests page.
+
+Create a family login with `librarry user add --username sister` (use
+`--password-file` to choose a password; otherwise one is generated and printed).
+
+---
+
 ## Configuration reference
 
 Resolution: `--config FILE` → `$BOOK_ACQUIRE_CONFIG` → `./book-acquire.toml` →
@@ -380,7 +420,8 @@ scheduler intervals (`scheduler.<Job>.interval_seconds`), `search.grab_after_sea
 `indexer.caps_cache_seconds`, `queue.max_retries`, notification toggles and
 lending/quota settings (`lending.browser_enabled`, `lending.browser_binary`,
 `lending.browser_profile_dir`, `lending.browser_headless`,
-`lending.browser_timeout_seconds`, `libby.*`, `loans.*`).
+`lending.browser_timeout_seconds`, `libby.*`, `loans.*`) and the request portal's
+`requests.auto_approve` (default `true`; set `false` to require admin approval).
 
 ---
 

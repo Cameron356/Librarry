@@ -34,8 +34,8 @@ func TestMigrateFromScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := d.UserVersion(ctx)
-	if err != nil || v != 4 {
-		t.Fatalf("user_version = %d, %v; want 4", v, err)
+	if err != nil || v != 5 {
+		t.Fatalf("user_version = %d, %v; want 5", v, err)
 	}
 	counts, err := d.TableCounts(ctx)
 	if err != nil {
@@ -45,7 +45,7 @@ func TestMigrateFromScratch(t *testing.T) {
 		"schema_migrations", "authors", "series", "books", "files", "editions", "indexers",
 		"download_clients", "queue", "history", "blocklist", "jobs", "notifications",
 		"settings", "credentials", "loans", "quota_usage", "users", "sessions", "api_keys",
-		"notification_events", "holds", "lending_sessions",
+		"notification_events", "holds", "lending_sessions", "requests",
 	}
 	if len(counts) != len(wantTables) {
 		t.Fatalf("table count = %d, want %d (%v)", len(counts), len(wantTables), counts)
@@ -55,8 +55,8 @@ func TestMigrateFromScratch(t *testing.T) {
 			t.Errorf("missing table %s", name)
 		}
 	}
-	if counts["schema_migrations"] != 4 {
-		t.Fatalf("schema_migrations count = %d, want 4", counts["schema_migrations"])
+	if counts["schema_migrations"] != 5 {
+		t.Fatalf("schema_migrations count = %d, want 5", counts["schema_migrations"])
 	}
 	var name, checksum string
 	if err := d.QueryRowContext(ctx, `SELECT name, checksum FROM schema_migrations WHERE version=1`).Scan(&name, &checksum); err != nil {
@@ -70,11 +70,11 @@ func TestMigrateFromScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts2, _ := d.TableCounts(ctx)
-	if counts2["schema_migrations"] != 4 {
+	if counts2["schema_migrations"] != 5 {
 		t.Fatalf("second migrate changed schema_migrations count: %d", counts2["schema_migrations"])
 	}
 	v2, _ := d.UserVersion(ctx)
-	if v2 != 4 {
+	if v2 != 5 {
 		t.Fatalf("user_version after second migrate = %d", v2)
 	}
 }
@@ -94,8 +94,8 @@ func TestOpenMigrateSeed(t *testing.T) {
 	var settings, indexers int
 	_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings`).Scan(&settings)
 	_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM indexers`).Scan(&indexers)
-	if settings != 69 {
-		t.Fatalf("seeded settings = %d, want 69", settings)
+	if settings != 70 {
+		t.Fatalf("seeded settings = %d, want 70", settings)
 	}
 	if indexers != 1 {
 		t.Fatalf("seeded indexers = %d, want 1", indexers)
