@@ -228,3 +228,189 @@ func TestDiffVolumesTitleSetBundlesAndPositions(t *testing.T) {
 		t.Fatalf("MaxVolumePosition=%d want 3", got)
 	}
 }
+
+func TestIsBundleTitleExtendedPatterns(t *testing.T) {
+	cases := []struct {
+		title string
+		want  bool
+	}{
+		// Existing patterns stay caught.
+		{"Complete Series", true},
+		{"Volumes 1-6", true},
+		{"Levon Cade: Books 1-3", true},
+		{"The Omnibus", true},
+		{"Boxed Set", true},
+		{"Trilogy", true},
+		// New patterns: pack, quintet, digit-pair suffix, edition, 1st, cases.
+		{"A Series of Unfortunate Events Pack", true},
+		{"A Wrinkle in Time Quintet", true},
+		{"The Boxcar Children Mysteries 01 12", true},
+		{"The Boxcar Children Fully Illustrated Edition", true},
+		{"Shadow Saga 2 Shadow of the Hegemon 1st", true},
+		{"The Jack Reacher Cases", true},
+		// Normal single-volume titles stay.
+		{"Night of the Werewolf", false},
+		{"The Wailing Siren Mystery", false},
+		{"Mystery of the Whale Tattoo", false},
+		{"The Slippery Slope", false},
+		{"The Bear and the Dragon", false},
+		{"Levon Cade Run", false},
+		{"The Bad Beginning", false},
+	}
+	for _, tc := range cases {
+		if got := IsBundleTitle(tc.title); got != tc.want {
+			t.Errorf("IsBundleTitle(%q)=%v want %v", tc.title, got, tc.want)
+		}
+	}
+}
+
+func TestIsBundleTitleSeriesArtifacts(t *testing.T) {
+	cases := []struct {
+		title  string
+		series string
+		want   bool
+	}{
+		{"A Series of Unfortunate Events", "A Series of Unfortunate Events", true},
+		{"Hardy Boys", "Hardy Boys", true},
+		{"The 39 Clues", "The 39 Clues", true},
+		{"Tom Clancy's Jack Ryan", "Jack Ryan", true},
+		{"Jack Ryan 11 The Bear and the Dragon", "Jack Ryan", true},
+		{"Hardy Boys, the wailing siren mystery", "Hardy Boys", true},
+		{"Lemony Snicket A Series Of Unfortunate Events 10 Slippery Slope", "A Series of Unfortunate Events", true},
+		{"The Jack Reacher Cases", "Jack Reacher", true},
+		// A normal volume carrying the series name as a prefix is not junk.
+		{"Levon Cade Run", "Levon Cade", false},
+		{"Night of the Werewolf", "Hardy Boys", false},
+	}
+	for _, tc := range cases {
+		if got := IsBundleTitle(tc.title, tc.series); got != tc.want {
+			t.Errorf("IsBundleTitle(%q, %q)=%v want %v", tc.title, tc.series, got, tc.want)
+		}
+	}
+}
+
+func TestDiffVolumesFuzzyOwnedMatching(t *testing.T) {
+	cases := []struct {
+		name       string
+		title      string
+		series     string
+		owned      []string
+		wantOwned  bool
+		wantNotNew bool
+	}{
+		{"hardy boys wailing siren", "Hardy Boys, the wailing siren mystery", "Hardy Boys", []string{"The Wailing Siren Mystery"}, true, true},
+		{"hardy boys whale tattoo", "Hardy Boys, mystery of the whale tattoo", "Hardy Boys", []string{"Mystery of the Whale Tattoo"}, true, true},
+		{"jack ryan bear dragon", "Jack Ryan 11 The Bear and the Dragon", "Jack Ryan", []string{"The Bear and the Dragon"}, true, true},
+		{"shadow saga hegemon", "Shadow Saga 2 Shadow of the Hegemon 1st", "Shadow Saga", []string{"Shadow of the Hegemon"}, true, true},
+		{"snicket slippery slope", "Lemony Snicket A Series Of Unfortunate Events 10 Slippery Slope", "A Series of Unfortunate Events", []string{"The Slippery Slope"}, true, true},
+		{"reptile room double", "The Reptile Room, The Bad Beginning", "A Series of Unfortunate Events", []string{"The Reptile Room"}, true, true},
+		{"werewolf not owned", "Night of the Werewolf", "Hardy Boys", []string{"The Wailing Siren Mystery"}, false, false},
+		{"dismal dinner not owned", "The Dismal Dinner", "A Series of Unfortunate Events", []string{"The Bad Beginning"}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DiffVolumes([]Volume{{Position: 1, Title: tc.title}}, tc.owned, tc.series)
+			// The series-name artifacts may be classified as bundles before
+			// owned matching; either way they must never be New.
+			if tc.wantNotNew && len(d.New) != 0 {
+				t.Fatalf("%q was classified New (owned=%v bundles=%v)", tc.title, d.Owned, d.Bundles)
+			}
+			if !tc.wantNotNew && len(d.New) != 1 {
+				t.Fatalf("%q was not New (owned=%v bundles=%v)", tc.title, d.Owned, d.Bundles)
+			}
+			if tc.wantOwned && len(d.Owned) == 0 && len(d.Bundles) == 0 {
+				t.Fatalf("%q neither owned nor bundle", tc.title)
+			}
+		})
+	}
+}
+
+func TestDiffVolumesRealJunkRowsNeverNew(t *testing.T) {
+	cases := []struct {
+		series string
+		owned  []string
+		vols   []Volume
+		want   []string
+	}{
+		{
+			series: "Hardy Boys",
+			owned:  []string{"The Wailing Siren Mystery", "Mystery of the Whale Tattoo"},
+			vols: []Volume{
+				{Title: "Hardy Boys"},
+				{Title: "Hardy Boys, the wailing siren mystery"},
+				{Title: "Hardy Boys, mystery of the whale tattoo"},
+				{Title: "Night of the Werewolf", Position: 4},
+			},
+			want: []string{"Night of the Werewolf"},
+		},
+		{
+			series: "Jack Ryan",
+			owned:  []string{"The Bear and the Dragon"},
+			vols: []Volume{
+				{Title: "Tom Clancy's Jack Ryan"},
+				{Title: "Jack Ryan 11 The Bear and the Dragon"},
+				{Title: "The Teeth of the Tiger", Position: 12},
+			},
+			want: []string{"The Teeth of the Tiger"},
+		},
+		{
+			series: "A Series of Unfortunate Events",
+			owned:  []string{"The Slippery Slope", "The Bad Beginning", "The Reptile Room"},
+			vols: []Volume{
+				{Title: "A Series of Unfortunate Events"},
+				{Title: "A Series of Unfortunate Events Pack"},
+				{Title: "Lemony Snicket A Series Of Unfortunate Events 10 Slippery Slope"},
+				{Title: "The Reptile Room, The Bad Beginning"},
+				{Title: "The Dismal Dinner", Position: 0.5},
+			},
+			want: []string{"The Dismal Dinner"},
+		},
+		{
+			series: "The Boxcar Children",
+			owned:  nil,
+			vols: []Volume{
+				{Title: "The Boxcar Children"},
+				{Title: "The Boxcar Children Mysteries 01 12"},
+				{Title: "The Boxcar Children Fully Illustrated Edition"},
+				{Title: "Surprise Island", Position: 2},
+			},
+			want: []string{"Surprise Island"},
+		},
+		{
+			series: "Shadow Saga",
+			owned:  []string{"Shadow of the Hegemon"},
+			vols: []Volume{
+				{Title: "Shadow Saga 2 Shadow of the Hegemon 1st"},
+				{Title: "Shadow Puppets", Position: 3},
+			},
+			want: []string{"Shadow Puppets"},
+		},
+		{
+			series: "Odd Thomas",
+			owned:  nil,
+			vols: []Volume{
+				{Title: "The Jack Reacher Cases"},
+				{Title: "A Wrinkle in Time Quintet"},
+			},
+			want: nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.series, func(t *testing.T) {
+			d := DiffVolumes(tc.vols, tc.owned, tc.series)
+			if len(d.New) != len(tc.want) {
+				t.Fatalf("new=%v want %v (owned=%v bundles=%v)", d.New, tc.want, d.Owned, d.Bundles)
+			}
+			for i := range tc.want {
+				if d.New[i].Title != tc.want[i] {
+					t.Fatalf("new[%d]=%q want %q", i, d.New[i].Title, tc.want[i])
+				}
+			}
+		})
+	}
+	// Title equal to the series name is silently skipped, not counted as bundle.
+	equal := DiffVolumes([]Volume{{Title: "The 39 Clues"}}, nil, "The 39 Clues")
+	if len(equal.New) != 0 || len(equal.Owned) != 0 || len(equal.Bundles) != 0 {
+		t.Fatalf("series-name row should be skipped: %+v", equal)
+	}
+}

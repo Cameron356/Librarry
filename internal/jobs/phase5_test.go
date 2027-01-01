@@ -167,6 +167,58 @@ func TestRefreshSeriesHardcoverVolumesAndBundles(t *testing.T) {
 	}
 }
 
+func TestRefreshSeriesHardcoverJunkFiltering(t *testing.T) {
+	t.Setenv("HARDCOVER_TOKEN", "")
+	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")
+	e := newJobEnv(t)
+	ctx := context.Background()
+	srv := hardcoverStub(t, "Hardy Boys", false, []hcFixtureVol{
+		{Position: 0, Title: "Hardy Boys"},
+		{Position: 2, Title: "Hardy Boys, the wailing siren mystery"},
+		{Position: 3, Title: "Hardy Boys, mystery of the whale tattoo"},
+		{Position: 4, Title: "Night of the Werewolf"},
+		{Position: 0, Title: "A Series of Unfortunate Events Pack"},
+		{Position: 0, Title: "The Boxcar Children Mysteries 01 12"},
+	})
+	enableHardcover(t, e, srv.URL)
+	ln := int64(3)
+	s := e.mkSeries(t, "Hardy Boys", "Franklin Dixon", []string{"hardy", "boys"}, &ln)
+	for _, title := range []string{"The Wailing Siren Mystery", "Mystery of the Whale Tattoo"} {
+		b := &store.Book{SeriesID: &s.ID, Title: title, Author: "Franklin Dixon", Monitored: true, Status: "imported"}
+		if err := e.DB.CreateBook(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := NewLogger(nil, "RefreshSeries")
+	res, err := handleRefreshSeries(ctx, &store.Job{ID: 9, Name: "RefreshSeries", SeriesID: &s.ID}, &e.Deps, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := res.(map[string]any)
+	if m["books_added"].(int) != 1 || m["new_volumes"].(int) != 1 {
+		t.Fatalf("result=%v log=%s", m, log.String())
+	}
+	books, _, _ := e.DB.ListBooks(ctx, store.BookFilter{SeriesID: &s.ID, Limit: 100})
+	byTitle := map[string]bool{}
+	for _, b := range books {
+		byTitle[b.Title] = true
+	}
+	if len(books) != 3 || !byTitle["Night of the Werewolf"] {
+		t.Fatalf("books=%v", byTitle)
+	}
+	for _, junk := range []string{
+		"Hardy Boys",
+		"Hardy Boys, the wailing siren mystery",
+		"Hardy Boys, mystery of the whale tattoo",
+		"A Series of Unfortunate Events Pack",
+		"The Boxcar Children Mysteries 01 12",
+	} {
+		if byTitle[junk] {
+			t.Fatalf("junk volume was created: %s", junk)
+		}
+	}
+}
+
 func TestNewReleasesRespectsIsCompleted(t *testing.T) {
 	t.Setenv("HARDCOVER_TOKEN", "")
 	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")

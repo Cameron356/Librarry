@@ -120,7 +120,7 @@ func refreshSeriesOne(ctx context.Context, d *Deps, s *store.Series, l *Logger) 
 	out.Completed = fetched.IsCompleted
 
 	owned := ownedTitlesForSeries(ctx, d, s.ID)
-	diff := hardcover.DiffVolumes(fetched.Volumes, owned)
+	diff := hardcover.DiffVolumes(fetched.Volumes, owned, s.Name)
 	out.NewVolumes = len(diff.New)
 	out.Bundles = len(diff.Bundles)
 
@@ -143,6 +143,12 @@ func refreshSeriesOne(ctx context.Context, d *Deps, s *store.Series, l *Logger) 
 		}
 		if s.ID > 0 {
 			sid := s.ID
+			// Cheap duplicate guard: never re-create a book whose normalised
+			// title already exists for the series, regardless of status.
+			if existing, berr := d.DB.BookBySeriesTitle(ctx, &sid, store.TitleNorm(title)); berr == nil && existing != nil {
+				l.Logf("hardcover: skip duplicate title %q for %q (existing id=%d status=%s)", title, s.Name, existing.ID, existing.Status)
+				continue
+			}
 			nb.SeriesID = &sid
 			nb.Series = s.Name
 		}
@@ -159,7 +165,7 @@ func refreshSeriesOne(ctx context.Context, d *Deps, s *store.Series, l *Logger) 
 		l.Logf("hardcover: added wanted volume %q (pos %s) to %q", title, raw, s.Name)
 	}
 
-	maxPos := hardcover.MaxVolumePosition(fetched.Volumes)
+	maxPos := hardcover.MaxVolumePosition(fetched.Volumes, s.Name)
 	if maxPos > 0 && (s.LastNum == nil || int64(maxPos) > *s.LastNum) {
 		n := int64(maxPos)
 		s.LastNum = &n
@@ -315,21 +321,21 @@ func handleNewReleases(ctx context.Context, j *store.Job, d *Deps, l *Logger) (a
 	l.Logf("newreleases: refreshed=%d books_added=%d new_volumes=%d searched_series=%d queued=%d grabbed=%d imported=%d",
 		refreshed, booksAdded, newVolumes, len(toSearch), stats.Queued, stats.Grabbed, stats.Imported)
 	return map[string]any{
-		"series_scanned":  refreshed,
+		"series_scanned":   refreshed,
 		"series_refreshed": refreshed,
-		"books_added":     booksAdded,
-		"new_volumes":     newVolumes,
-		"bundles_skipped": bundles,
-		"is_completed":    completed,
-		"provider":        provider,
-		"searched_series": len(toSearch),
-		"candidates":      stats.Candidates,
-		"queued":          stats.Queued,
-		"grabbed":         stats.Grabbed,
-		"imported":        stats.Imported,
-		"errors":          stats.Errors,
-		"indexers_used":   stats.IndexersUsed,
-		"blocklisted":     stats.Blocklisted,
+		"books_added":      booksAdded,
+		"new_volumes":      newVolumes,
+		"bundles_skipped":  bundles,
+		"is_completed":     completed,
+		"provider":         provider,
+		"searched_series":  len(toSearch),
+		"candidates":       stats.Candidates,
+		"queued":           stats.Queued,
+		"grabbed":          stats.Grabbed,
+		"imported":         stats.Imported,
+		"errors":           stats.Errors,
+		"indexers_used":    stats.IndexersUsed,
+		"blocklisted":      stats.Blocklisted,
 	}, nil
 }
 

@@ -80,7 +80,7 @@ func (s *Server) handleSeriesReleases(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	diff := hardcover.DiffVolumes(fetched.Volumes, ownedTitles)
+	diff := hardcover.DiffVolumes(fetched.Volumes, ownedTitles, ser.Name)
 	bundleSet := map[string]bool{}
 	for _, v := range diff.Bundles {
 		bundleSet[hardcover.NormalizeTitle(v.Title)] = true
@@ -100,10 +100,10 @@ func (s *Server) handleSeriesReleases(w http.ResponseWriter, r *http.Request) {
 			"position":   v.Position,
 			"title":      v.Title,
 			"title_norm": norm,
-			"bundle":     bundleSet[norm] || hardcover.IsBundleTitle(v.Title),
+			"bundle":     bundleSet[norm] || hardcover.IsBundleTitle(v.Title, ser.Name),
 			"owned":      ownedSet[norm],
 			"new":        newSet[norm],
-			"status":     releaseItemStatus(newSet[norm], bundleSet[norm] || hardcover.IsBundleTitle(v.Title), ownedSet[norm], fetched.IsCompleted),
+			"status":     releaseItemStatus(newSet[norm], bundleSet[norm] || hardcover.IsBundleTitle(v.Title, ser.Name), ownedSet[norm], fetched.IsCompleted),
 		})
 	}
 	resp["provider"] = "hardcover"
