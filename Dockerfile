@@ -23,7 +23,9 @@
 # Smoke:  docker run --rm --entrypoint /usr/local/bin/librarry librarry:latest browser-check
 # Compose: see docker-compose.yml
 
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 
 # Dependencies first for layer caching. The UI build (web/dist) is committed.
@@ -31,7 +33,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-$(go env GOARCH)} \
+    go build -trimpath -ldflags "-s -w" \
     -o /out/librarry ./cmd/librarry
 
 # Playwright driver (node + playwright-core) + chromium browser, baked into a

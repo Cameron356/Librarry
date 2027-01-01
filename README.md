@@ -83,6 +83,16 @@ Readarr shim under `/readarr/api/v1`.
 
 ### Docker
 
+Prebuilt multi-arch images (linux/amd64, linux/arm64) are published to GitHub
+Container Registry by the `docker` workflow on every `v*` tag
+(`.github/workflows/docker.yml`):
+
+```bash
+docker pull ghcr.io/cameron356/librarry:v0.1.0    # tags: v0.1.0, 0.1.0, 0.1, latest
+```
+
+`docker-compose.yml` in this repo uses that image. To build it yourself instead:
+
 ```bash
 docker build -t librarry:latest .
 docker run -d --name librarry -p 8787:8787 \
