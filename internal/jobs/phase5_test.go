@@ -303,6 +303,52 @@ func TestRefreshSeriesHardcoverNumberedInstallmentsOnly(t *testing.T) {
 	}
 }
 
+func TestRefreshSeriesBulkSkipsUnmonitored(t *testing.T) {
+	t.Setenv("HARDCOVER_TOKEN", "")
+	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")
+	e := newJobEnv(t)
+	ctx := context.Background()
+	ln := int64(2)
+	monitored := e.mkSeries(t, "Monitored Series", "Author One", []string{"monitored"}, &ln)
+	unmonitored := e.mkSeries(t, "Alice's Adventures in Wonderland", "Lewis Carroll", []string{"alice"}, &ln)
+	unmonitored.Monitored = false
+	if err := e.DB.UpdateSeries(ctx, unmonitored); err != nil {
+		t.Fatal(err)
+	}
+
+	log := NewLogger(nil, "RefreshSeries")
+	res, err := handleRefreshSeries(ctx, &store.Job{ID: 1, Name: "RefreshSeries", Args: `{}`}, &e.Deps, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := res.(map[string]any)
+	if m["series_refreshed"].(int) != 1 {
+		t.Fatalf("bulk refresh touched %v series, want 1: %v", m["series_refreshed"], m)
+	}
+	afterMon, _ := e.DB.GetSeries(ctx, monitored.ID)
+	afterUnmon, _ := e.DB.GetSeries(ctx, unmonitored.ID)
+	if afterMon.LastRefreshedAt == nil {
+		t.Fatalf("monitored series was not refreshed: %+v", afterMon)
+	}
+	if afterUnmon.LastRefreshedAt != nil {
+		t.Fatalf("unmonitored series was refreshed by bulk job: %+v", afterUnmon)
+	}
+
+	// Explicit single-series refresh still refreshes an unmonitored series.
+	res2, err := handleRefreshSeries(ctx, &store.Job{ID: 2, Name: "RefreshSeries", SeriesID: &unmonitored.ID, Args: `{}`}, &e.Deps, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2 := res2.(map[string]any)
+	if m2["series_refreshed"].(int) != 1 {
+		t.Fatalf("single refresh result=%v", m2)
+	}
+	afterUnmon, _ = e.DB.GetSeries(ctx, unmonitored.ID)
+	if afterUnmon.LastRefreshedAt == nil {
+		t.Fatalf("explicit single-series refresh should refresh unmonitored series: %+v", afterUnmon)
+	}
+}
+
 func TestNewReleasesRespectsIsCompleted(t *testing.T) {
 	t.Setenv("HARDCOVER_TOKEN", "")
 	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")

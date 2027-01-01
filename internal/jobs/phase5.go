@@ -256,7 +256,10 @@ func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 		}
 		series = append(series, *s)
 	} else {
-		list, _, err := d.DB.ListSeries(ctx, store.SeriesFilter{Limit: 100000})
+		// Bulk refresh only touches monitored series; unmonitored series would
+		// otherwise get wanted editions created by metadata refresh.
+		mon := true
+		list, _, err := d.DB.ListSeries(ctx, store.SeriesFilter{Monitored: &mon, Limit: 100000})
 		if err != nil {
 			return nil, err
 		}
