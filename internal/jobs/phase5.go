@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -12,12 +13,17 @@ import (
 	"github.com/Cameron356/librarry/internal/store"
 )
 
+// maxInstallmentPosition is the upper bound for a plausible numbered
+// installment; Hardcover rows beyond this are community-data artifacts.
+const maxInstallmentPosition = 1000
+
 // refreshOutcome is the result of refreshing one series' metadata.
 type refreshOutcome struct {
 	Provider   string // "hardcover" | "none"
 	BooksAdded int
 	NewVolumes int // non-bundle Hardcover volumes not in the DB title set
 	Bundles    int
+	Skipped    int // unnumbered/out-of-range/position-colliding Hardcover rows
 	Completed  bool
 	Hardcover  int64
 	Series     *store.Series
@@ -43,6 +49,51 @@ func ownedTitlesForSeries(ctx context.Context, d *Deps, seriesID int64) []string
 		out = append(out, b.Title)
 	}
 	return out
+}
+
+// ownedPositionsForSeries returns the series positions of books that have a
+// verified file on disk. Only verified owned books block a Hardcover candidate
+// slot (a wanted/missing placeholder should never suppress the real volume).
+func ownedPositionsForSeries(ctx context.Context, d *Deps, seriesID int64) []float64 {
+	if seriesID <= 0 {
+		return nil
+	}
+	hasFile := true
+	books, _, err := d.DB.ListBooks(ctx, store.BookFilter{SeriesID: &seriesID, HasFile: &hasFile, Limit: 100000})
+	if err != nil {
+		return nil
+	}
+	out := make([]float64, 0, len(books))
+	for _, b := range books {
+		pos := 0.0
+		if b.SeriesIndex != nil {
+			pos = *b.SeriesIndex
+		} else if raw := strings.TrimSpace(b.SeriesIndexRaw); raw != "" {
+			if f, perr := strconv.ParseFloat(raw, 64); perr == nil {
+				pos = f
+			}
+		}
+		if pos > 0 {
+			out = append(out, pos)
+		}
+	}
+	return out
+}
+
+// isInstallmentPosition reports whether a Hardcover position looks like a real
+// numbered installment: positive, bounded, and not colliding with an owned
+// book's position (box-set/edition artifacts reuse an owned slot, e.g. a
+// "Horrendous Heap" bundle at position 1 when book 1 is already owned).
+func isInstallmentPosition(pos float64, ownedPositions []float64) bool {
+	if math.IsNaN(pos) || math.IsInf(pos, 0) || pos <= 0 || pos > maxInstallmentPosition {
+		return false
+	}
+	for _, owned := range ownedPositions {
+		if math.Abs(pos-owned) <= 0.001 {
+			return false
+		}
+	}
+	return true
 }
 
 func findHardcoverSeries(ctx context.Context, c *hardcover.Client, name string) (*hardcover.SeriesHit, error) {
@@ -121,10 +172,22 @@ func refreshSeriesOne(ctx context.Context, d *Deps, s *store.Series, l *Logger) 
 
 	owned := ownedTitlesForSeries(ctx, d, s.ID)
 	diff := hardcover.DiffVolumes(fetched.Volumes, owned, s.Name)
-	out.NewVolumes = len(diff.New)
+	ownedPositions := ownedPositionsForSeries(ctx, d, s.ID)
+	eligible := make([]hardcover.Volume, 0, len(diff.New))
+	for _, v := range diff.New {
+		title := strings.TrimSpace(v.Title)
+		if !isInstallmentPosition(v.Position, ownedPositions) {
+			out.Skipped++
+			l.Logf("hardcover: skip non-installment volume %q (pos %s) for %q",
+				title, hardcover.FormatPosition(v.Position), s.Name)
+			continue
+		}
+		eligible = append(eligible, v)
+	}
+	out.NewVolumes = len(eligible)
 	out.Bundles = len(diff.Bundles)
 
-	for _, v := range diff.New {
+	for _, v := range eligible {
 		if ctx.Err() != nil {
 			break
 		}
@@ -176,8 +239,8 @@ func refreshSeriesOne(ctx context.Context, d *Deps, s *store.Series, l *Logger) 
 		l.Logf("series %q update failed: %v", s.Name, err)
 	}
 	out.Provider = "hardcover"
-	l.Logf("hardcover: refreshed %q id=%d books_added=%d new_volumes=%d bundles_skipped=%d completed=%v",
-		s.Name, hid, out.BooksAdded, out.NewVolumes, out.Bundles, out.Completed)
+	l.Logf("hardcover: refreshed %q id=%d books_added=%d new_volumes=%d bundles_skipped=%d non_installments_skipped=%d completed=%v",
+		s.Name, hid, out.BooksAdded, out.NewVolumes, out.Bundles, out.Skipped, out.Completed)
 	return out
 }
 
@@ -199,7 +262,7 @@ func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 		}
 		series = list
 	}
-	refreshed, booksAdded, newVolumes, bundles, completed, hcCount := 0, 0, 0, 0, 0, 0
+	refreshed, booksAdded, newVolumes, bundles, skipped, completed, hcCount := 0, 0, 0, 0, 0, 0, 0
 	for i := range series {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -214,6 +277,7 @@ func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 		booksAdded += out.BooksAdded
 		newVolumes += out.NewVolumes
 		bundles += out.Bundles
+		skipped += out.Skipped
 		if out.Completed {
 			completed++
 		}
@@ -227,15 +291,16 @@ func handleRefreshSeries(ctx context.Context, j *store.Job, d *Deps, l *Logger) 
 	if hcCount > 0 {
 		provider = "hardcover"
 	}
-	l.Logf("refreshed %d series (provider %s, books_added=%d, new_volumes=%d, bundles=%d)",
-		refreshed, provider, booksAdded, newVolumes, bundles)
+	l.Logf("refreshed %d series (provider %s, books_added=%d, new_volumes=%d, bundles=%d, non_installments_skipped=%d)",
+		refreshed, provider, booksAdded, newVolumes, bundles, skipped)
 	return map[string]any{
-		"series_refreshed": refreshed,
-		"books_added":      booksAdded,
-		"provider":         provider,
-		"new_volumes":      newVolumes,
-		"bundles_skipped":  bundles,
-		"is_completed":     completed,
+		"series_refreshed":         refreshed,
+		"books_added":              booksAdded,
+		"provider":                 provider,
+		"new_volumes":              newVolumes,
+		"bundles_skipped":          bundles,
+		"non_installments_skipped": skipped,
+		"is_completed":             completed,
 	}, nil
 }
 
@@ -277,7 +342,7 @@ func handleNewReleases(ctx context.Context, j *store.Job, d *Deps, l *Logger) (a
 		return nil, err
 	}
 
-	refreshed, booksAdded, newVolumes, bundles, completed, hcCount := 0, 0, 0, 0, 0, 0
+	refreshed, booksAdded, newVolumes, bundles, skipped, completed, hcCount := 0, 0, 0, 0, 0, 0, 0
 	toSearch := []store.Series{}
 	for i := range series {
 		if ctx.Err() != nil {
@@ -288,6 +353,7 @@ func handleNewReleases(ctx context.Context, j *store.Job, d *Deps, l *Logger) (a
 		refreshed++
 		booksAdded += out.BooksAdded
 		bundles += out.Bundles
+		skipped += out.Skipped
 		if out.Provider == "hardcover" {
 			hcCount++
 		}
@@ -321,21 +387,22 @@ func handleNewReleases(ctx context.Context, j *store.Job, d *Deps, l *Logger) (a
 	l.Logf("newreleases: refreshed=%d books_added=%d new_volumes=%d searched_series=%d queued=%d grabbed=%d imported=%d",
 		refreshed, booksAdded, newVolumes, len(toSearch), stats.Queued, stats.Grabbed, stats.Imported)
 	return map[string]any{
-		"series_scanned":   refreshed,
-		"series_refreshed": refreshed,
-		"books_added":      booksAdded,
-		"new_volumes":      newVolumes,
-		"bundles_skipped":  bundles,
-		"is_completed":     completed,
-		"provider":         provider,
-		"searched_series":  len(toSearch),
-		"candidates":       stats.Candidates,
-		"queued":           stats.Queued,
-		"grabbed":          stats.Grabbed,
-		"imported":         stats.Imported,
-		"errors":           stats.Errors,
-		"indexers_used":    stats.IndexersUsed,
-		"blocklisted":      stats.Blocklisted,
+		"series_scanned":           refreshed,
+		"series_refreshed":         refreshed,
+		"books_added":              booksAdded,
+		"new_volumes":              newVolumes,
+		"bundles_skipped":          bundles,
+		"non_installments_skipped": skipped,
+		"is_completed":             completed,
+		"provider":                 provider,
+		"searched_series":          len(toSearch),
+		"candidates":               stats.Candidates,
+		"queued":                   stats.Queued,
+		"grabbed":                  stats.Grabbed,
+		"imported":                 stats.Imported,
+		"errors":                   stats.Errors,
+		"indexers_used":            stats.IndexersUsed,
+		"blocklisted":              stats.Blocklisted,
 	}, nil
 }
 

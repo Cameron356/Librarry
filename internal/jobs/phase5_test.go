@@ -219,6 +219,90 @@ func TestRefreshSeriesHardcoverJunkFiltering(t *testing.T) {
 	}
 }
 
+func TestRefreshSeriesHardcoverNumberedInstallmentsOnly(t *testing.T) {
+	t.Setenv("HARDCOVER_TOKEN", "")
+	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")
+	e := newJobEnv(t)
+	ctx := context.Background()
+	srv := hardcoverStub(t, "A Series of Unfortunate Events", false, []hcFixtureVol{
+		// Box-set/omnibus artifact sharing an owned slot (book 1 is owned).
+		{Position: 1, Title: "The Horrendous Heap"},
+		// Real novella at a fractional position: allowed.
+		{Position: 0.5, Title: "The Dismal Dinner"},
+		// Unnumbered companions/specials: skipped.
+		{Position: 0, Title: "Behind the Scenes with Count Olaf"},
+		{Position: 0, Title: "The Beatrice Letters"},
+		{Position: 0, Title: "Lemony Snicket: The Unauthorized Autobiography"},
+		// Implausible position: skipped.
+		{Position: 1001, Title: "The Blank Book"},
+		// Real new numbered installment: created.
+		{Position: 4, Title: "The Miserable Mill"},
+	})
+	enableHardcover(t, e, srv.URL)
+	ln := int64(3)
+	s := e.mkSeries(t, "A Series of Unfortunate Events", "Lemony Snicket", []string{"snicket"}, &ln)
+	owned := []struct {
+		title string
+		pos   float64
+	}{
+		{"The Bad Beginning", 1},
+		{"The Reptile Room", 2},
+		{"The Wide Window", 3},
+	}
+	for i, o := range owned {
+		pos := o.pos
+		b := &store.Book{
+			SeriesID: &s.ID, Title: o.title, SeriesIndex: &pos,
+			SeriesIndexRaw: fmt.Sprintf("%g", pos),
+			Author:         "Lemony Snicket", Monitored: true, Status: "imported",
+		}
+		if err := e.DB.CreateBook(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		f := &store.File{
+			BookID: b.ID, Path: filepath.Join(e.Home, "library", fmt.Sprintf("%d.epub", i)),
+			Format: "epub", Verified: true, ExistsFlag: true,
+		}
+		if err := e.DB.CreateFile(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := NewLogger(nil, "RefreshSeries")
+	res, err := handleRefreshSeries(ctx, &store.Job{ID: 10, Name: "RefreshSeries", SeriesID: &s.ID}, &e.Deps, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := res.(map[string]any)
+	if m["books_added"].(int) != 2 || m["new_volumes"].(int) != 2 || m["non_installments_skipped"].(int) != 5 {
+		t.Fatalf("result=%v log=%s", m, log.String())
+	}
+	books, _, _ := e.DB.ListBooks(ctx, store.BookFilter{SeriesID: &s.ID, Limit: 100})
+	byTitle := map[string]store.Book{}
+	for _, b := range books {
+		byTitle[b.Title] = b
+	}
+	if len(books) != 5 {
+		t.Fatalf("books=%d want 5 (%v)", len(books), byTitle)
+	}
+	if b, ok := byTitle["The Dismal Dinner"]; !ok || b.SeriesIndex == nil || *b.SeriesIndex != 0.5 || b.SeriesIndexRaw != "0.5" || b.Status != "wanted" {
+		t.Fatalf("novella=%+v present=%v", b, ok)
+	}
+	if b, ok := byTitle["The Miserable Mill"]; !ok || b.SeriesIndex == nil || *b.SeriesIndex != 4 || b.SeriesIndexRaw != "4" || b.Status != "wanted" {
+		t.Fatalf("new installment=%+v present=%v", b, ok)
+	}
+	for _, skipped := range []string{
+		"The Horrendous Heap",
+		"Behind the Scenes with Count Olaf",
+		"The Beatrice Letters",
+		"Lemony Snicket: The Unauthorized Autobiography",
+		"The Blank Book",
+	} {
+		if _, ok := byTitle[skipped]; ok {
+			t.Fatalf("non-installment was created: %s", skipped)
+		}
+	}
+}
+
 func TestNewReleasesRespectsIsCompleted(t *testing.T) {
 	t.Setenv("HARDCOVER_TOKEN", "")
 	t.Setenv("BOOK_ACQUIRE_HARDCOVER_TOKEN", "")
